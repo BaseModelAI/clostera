@@ -13,7 +13,6 @@ VERSION_PATTERN = re.compile(r"\b\d+\.\d+\.\d+\b")
 TARGETS = [
     REPO_ROOT / "Cargo.toml",
     REPO_ROOT / "pyproject.toml",
-    REPO_ROOT / "scripts" / "render_sexy_hero.py",
 ]
 
 
