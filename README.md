@@ -96,10 +96,10 @@ At billion-vector scale, the algorithm is only half the story. Memory movement i
 
 This is the practical difference between a paper result and a pipeline you can actually operate.
 
-### A 2D example using k-means, clostera, and clostera-fastest
+### A 2D example using k-means, clostera-quality, and clostera-fastest
 
 <p align="center">
-  <img src="docs/assets/kmeans_vs_clostera_2d.png" alt="2D comparison of k-means, clostera, and clostera-fastest" width="100%">
+  <img src="docs/assets/kmeans_vs_clostera_2d.png" alt="2D comparison of k-means, clostera-quality, and clostera-fastest" width="100%">
 </p>
 
 ### Large-scale evaluation
