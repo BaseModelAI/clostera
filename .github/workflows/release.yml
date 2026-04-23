@@ -37,7 +37,7 @@ jobs:
           maturin-version: v1.13.1
           target: ${{ matrix.target }}
           manylinux: "2014"
-          args: --release --locked --compatibility pypi --out dist --features openblas-static -i python${{ matrix.python-version }}
+          args: --release --locked --compatibility pypi --out dist --no-default-features --features python,openblas-static -i python${{ matrix.python-version }}
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
@@ -75,7 +75,8 @@ jobs:
           python -m maturin build \
             --release \
             --locked \
-            --features openblas-static \
+            --no-default-features \
+            --features python,openblas-static \
             --out dist \
             -i python
 
