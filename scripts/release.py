@@ -21,7 +21,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Bump clostera version metadata, optionally commit, tag, and push a release."
     )
-    parser.add_argument("version", help="SemVer version number, for example 1.0.1")
+    parser.add_argument("version", help="SemVer version number, for example 1.2.3")
     parser.add_argument("--commit", action="store_true", help="Create a git commit for the version bump")
     parser.add_argument("--tag", action="store_true", help="Create an annotated git tag v<version>")
     parser.add_argument("--push", action="store_true", help="Push main and tags to the selected remote")
@@ -31,7 +31,7 @@ def parse_args() -> argparse.Namespace:
 
 def validate_version(version: str) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise SystemExit(f"invalid version '{version}', expected SemVer like 1.0.1")
+        raise SystemExit(f"invalid version '{version}', expected SemVer like 1.2.3")
 
 
 def run(*args: str) -> None:

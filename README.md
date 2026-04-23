@@ -736,10 +736,10 @@ Once the one-time PyPI Trusted Publisher setup is done for:
 the normal release path is:
 
 ```bash
-python scripts/release.py 1.0.1 --commit --tag --push
+python scripts/release.py 1.0.3 --commit --tag --push
 ```
 
-That updates the version in the release metadata, creates the release commit, creates tag `v1.0.1`, and pushes both to `origin`. The tag push triggers the GitHub release workflow, which builds the wheels and publishes them to PyPI.
+That updates the version in the release metadata, creates the release commit, creates tag `v1.0.3`, and pushes both to `origin`. The tag push triggers the GitHub release workflow, which builds the wheels and publishes them to PyPI.
 
 ## Original project and related work
 

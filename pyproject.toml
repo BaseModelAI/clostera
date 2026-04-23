@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "clostera"
-version = "1.0.0"
+version = "1.0.3"
 description = "Modern Rust rewrite of the original pqkmeans project for large-scale clustering with numpy and parquet workflows"
 readme = "README.md"
 requires-python = ">=3.10"
