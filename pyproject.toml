@@ -1,0 +1,63 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "pqk"
+version = "1.0.0"
+description = "Modern Rust implementation of PQk-means for large-scale clustering with numpy and parquet workflows"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Codex" }]
+keywords = ["clustering", "product-quantization", "pqkmeans", "vector-search", "rust", "parquet"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+  "numpy>=2.0",
+  "pyarrow>=15.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "scikit-learn>=1.5",
+  "matplotlib>=3.9",
+]
+benchmarks = [
+  "matplotlib>=3.9",
+  "pandas>=2.2",
+  "scikit-learn>=1.5",
+]
+notebook = [
+  "ipykernel>=6.29",
+  "jupyterlab>=4.2",
+  "matplotlib>=3.9",
+  "nbformat>=5.10",
+  "pandas>=2.2",
+  "scikit-learn>=1.5",
+]
+
+[tool.maturin]
+python-source = "python"
+module-name = "pqk._pqk"
+features = ["python"]
+
+[tool.pytest.ini_options]
+markers = [
+  "performance: performance smoke and benchmark-oriented tests",
+]

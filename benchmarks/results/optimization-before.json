@@ -1,0 +1,30 @@
+{
+  "adjusted_rand_index": 1.0,
+  "assigned_center_mse_sample": 0.05822329223155975,
+  "cluster_iterations": 4,
+  "cluster_vectors_per_second": 1364152.8661331988,
+  "clusters": 64,
+  "codebook_size": 64,
+  "dim": 2048,
+  "encode_vectors_per_second": 16341.704382377498,
+  "implementation": "enhanced",
+  "normalized_mutual_info": 1.0,
+  "num_subquantizers": 64,
+  "opq_iterations": 3,
+  "pq_iterations": 6,
+  "purity": 1.0,
+  "reconstruction_mse_sample": 0.05703551694750786,
+  "rows": 200000,
+  "thread_settings": {
+    "blas_threads": 1,
+    "omp_threads": 1,
+    "rayon_threads": 24
+  },
+  "timings": {
+    "cluster_seconds": 0.14661113498732448,
+    "decode_sample_seconds": 1.962451717001386,
+    "encode_seconds": 12.238625501981005,
+    "pq_fit_seconds": 70.78418072406203
+  },
+  "v_measure": 1.0
+}

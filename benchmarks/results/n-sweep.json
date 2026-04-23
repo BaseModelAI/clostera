@@ -1,0 +1,264 @@
+{
+  "dataset": {
+    "distribution": "block_mixed",
+    "rows": 800000,
+    "dim": 2048,
+    "dataset_clusters": 64,
+    "noise": 0.18,
+    "active_block_ratio": 0.125,
+    "block_size": 32,
+    "seed": 11,
+    "train_rows": 32768,
+    "cluster_k": 64
+  },
+  "thread_settings": {
+    "blas_threads": 24,
+    "omp_threads": 24,
+    "rayon_threads": 24,
+    "rotation_batch_mib": 32
+  },
+  "n_values": [
+    50000,
+    100000,
+    200000,
+    400000,
+    800000
+  ],
+  "benchmark_method": {
+    "warmup_rows": 16384,
+    "repeats": 3,
+    "summary": "median"
+  },
+  "results": [
+    {
+      "cluster_iterations": 4,
+      "cluster_k": 64,
+      "codebook_size": 64,
+      "dim": 2048,
+      "implementation": "original",
+      "num_subquantizers": 64,
+      "pq_iterations": 6,
+      "repeats": 3,
+      "rows": 800000,
+      "sweep": [
+        {
+          "cluster_seconds": 0.29506187490187585,
+          "cluster_seconds_runs": [
+            0.29614231106825173,
+            0.29506187490187585,
+            0.28837309195660055
+          ],
+          "cluster_vectors_per_second": 169455.9828057343,
+          "encode_seconds": 0.6795613698195666,
+          "encode_seconds_runs": [
+            0.6795613698195666,
+            0.6763816059101373,
+            0.6997512020170689
+          ],
+          "encode_vectors_per_second": 73576.87211278023,
+          "num_labels": 64,
+          "rows": 50000
+        },
+        {
+          "cluster_seconds": 0.6018214509822428,
+          "cluster_seconds_runs": [
+            0.6181848049163818,
+            0.6018214509822428,
+            0.5803550300188363
+          ],
+          "cluster_vectors_per_second": 166162.23937646014,
+          "encode_seconds": 1.9252780529204756,
+          "encode_seconds_runs": [
+            1.9252780529204756,
+            1.3474459489807487,
+            1.93312807707116
+          ],
+          "encode_vectors_per_second": 51940.54949533595,
+          "num_labels": 64,
+          "rows": 100000
+        },
+        {
+          "cluster_seconds": 1.257587315980345,
+          "cluster_seconds_runs": [
+            1.2793218500446528,
+            1.257587315980345,
+            1.2167506571859121
+          ],
+          "cluster_vectors_per_second": 159034.68288728019,
+          "encode_seconds": 3.696824518032372,
+          "encode_seconds_runs": [
+            3.696824518032372,
+            3.188318241853267,
+            3.7983608639333397
+          ],
+          "encode_vectors_per_second": 54100.485166239276,
+          "num_labels": 63,
+          "rows": 200000
+        },
+        {
+          "cluster_seconds": 2.850598620949313,
+          "cluster_seconds_runs": [
+            2.99020475987345,
+            2.646423032041639,
+            2.850598620949313
+          ],
+          "cluster_vectors_per_second": 140321.4037431868,
+          "encode_seconds": 6.920900636119768,
+          "encode_seconds_runs": [
+            5.959494189126417,
+            8.461276239948347,
+            6.920900636119768
+          ],
+          "encode_vectors_per_second": 57795.94608141371,
+          "num_labels": 64,
+          "rows": 400000
+        },
+        {
+          "cluster_seconds": 5.6801288889255375,
+          "cluster_seconds_runs": [
+            5.6801288889255375,
+            6.8590311841107905,
+            5.647656654007733
+          ],
+          "cluster_vectors_per_second": 140841.87447924784,
+          "encode_seconds": 12.872689014999196,
+          "encode_seconds_runs": [
+            13.781084049027413,
+            12.872689014999196,
+            12.225608207983896
+          ],
+          "encode_vectors_per_second": 62147.07735639724,
+          "num_labels": 64,
+          "rows": 800000
+        }
+      ],
+      "thread_settings": {
+        "blas_threads": 24,
+        "omp_threads": 24,
+        "rayon_threads": 24,
+        "rotation_batch_mib": 32
+      },
+      "timings": {
+        "pq_fit_seconds": 2.085908975219354
+      },
+      "train_rows": 32768,
+      "warmup_rows": 16384,
+      "variant": "original"
+    },
+    {
+      "cluster_iterations": 4,
+      "cluster_k": 64,
+      "codebook_size": 64,
+      "dim": 2048,
+      "implementation": "enhanced",
+      "num_subquantizers": 64,
+      "pq_iterations": 6,
+      "repeats": 3,
+      "rows": 800000,
+      "sweep": [
+        {
+          "cluster_seconds": 0.03238021396100521,
+          "cluster_seconds_runs": [
+            0.04185555502772331,
+            0.03238021396100521,
+            0.03177628293633461
+          ],
+          "cluster_vectors_per_second": 1544152.8601452082,
+          "encode_seconds": 0.03696138202212751,
+          "encode_seconds_runs": [
+            0.03696138202212751,
+            0.037310557905584574,
+            0.03674262296408415
+          ],
+          "encode_vectors_per_second": 1352763.269784304,
+          "num_labels": 64,
+          "rows": 50000
+        },
+        {
+          "cluster_seconds": 0.05656936299055815,
+          "cluster_seconds_runs": [
+            0.054772311123088,
+            0.06384280091151595,
+            0.05656936299055815
+          ],
+          "cluster_vectors_per_second": 1767741.3128496914,
+          "encode_seconds": 0.07290723407641053,
+          "encode_seconds_runs": [
+            0.07022977783344686,
+            0.07290723407641053,
+            0.07667796104215086
+          ],
+          "encode_vectors_per_second": 1371606.0040790308,
+          "num_labels": 64,
+          "rows": 100000
+        },
+        {
+          "cluster_seconds": 0.10862257098779082,
+          "cluster_seconds_runs": [
+            0.10197157110087574,
+            0.11349402111954987,
+            0.10862257098779082
+          ],
+          "cluster_vectors_per_second": 1841237.9506509746,
+          "encode_seconds": 0.14515553298406303,
+          "encode_seconds_runs": [
+            0.14324210188351572,
+            0.14515553298406303,
+            0.15043642814271152
+          ],
+          "encode_vectors_per_second": 1377832.424906314,
+          "num_labels": 64,
+          "rows": 200000
+        },
+        {
+          "cluster_seconds": 0.1849497170187533,
+          "cluster_seconds_runs": [
+            0.18121517589315772,
+            0.18850567005574703,
+            0.1849497170187533
+          ],
+          "cluster_vectors_per_second": 2162749.997392217,
+          "encode_seconds": 0.2976555770728737,
+          "encode_seconds_runs": [
+            0.28497880999930203,
+            0.2976555770728737,
+            0.32030812720768154
+          ],
+          "encode_vectors_per_second": 1343835.0590759122,
+          "num_labels": 64,
+          "rows": 400000
+        },
+        {
+          "cluster_seconds": 0.37165179708972573,
+          "cluster_seconds_runs": [
+            0.378834884846583,
+            0.35776353697292507,
+            0.37165179708972573
+          ],
+          "cluster_vectors_per_second": 2152552.486667677,
+          "encode_seconds": 0.6407817020080984,
+          "encode_seconds_runs": [
+            0.5830620769411325,
+            0.6407817020080984,
+            0.686688143061474
+          ],
+          "encode_vectors_per_second": 1248475.1007916413,
+          "num_labels": 64,
+          "rows": 800000
+        }
+      ],
+      "thread_settings": {
+        "blas_threads": 24,
+        "omp_threads": 24,
+        "rayon_threads": 24,
+        "rotation_batch_mib": 32
+      },
+      "timings": {
+        "pq_fit_seconds": 1.0295368409715593
+      },
+      "train_rows": 32768,
+      "warmup_rows": 16384,
+      "variant": "enhanced_simd"
+    }
+  ]
+}

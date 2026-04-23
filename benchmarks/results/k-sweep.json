@@ -1,0 +1,134 @@
+{
+  "dataset": {
+    "distribution": "block_mixed",
+    "rows": 200000,
+    "dim": 2048,
+    "dataset_clusters": 64,
+    "noise": 0.18,
+    "active_block_ratio": 0.125,
+    "block_size": 32,
+    "seed": 11,
+    "train_rows": 32768
+  },
+  "thread_settings": {
+    "blas_threads": 24,
+    "omp_threads": 24,
+    "rayon_threads": 24,
+    "rotation_batch_mib": 32
+  },
+  "k_values": [
+    16,
+    32,
+    64,
+    128,
+    256
+  ],
+  "results": [
+    {
+      "cluster_iterations": 4,
+      "codebook_size": 64,
+      "dim": 2048,
+      "implementation": "original",
+      "num_subquantizers": 64,
+      "pq_iterations": 6,
+      "rows": 200000,
+      "sweep": [
+        {
+          "cluster_seconds": 1.088404844980687,
+          "cluster_vectors_per_second": 183755.1540884117,
+          "k": 16,
+          "num_labels": 16
+        },
+        {
+          "cluster_seconds": 1.4037029040046036,
+          "cluster_vectors_per_second": 142480.29225374036,
+          "k": 32,
+          "num_labels": 32
+        },
+        {
+          "cluster_seconds": 1.4881837021093816,
+          "cluster_vectors_per_second": 134392.01068827455,
+          "k": 64,
+          "num_labels": 64
+        },
+        {
+          "cluster_seconds": 1.5973696680739522,
+          "cluster_vectors_per_second": 125205.83306251984,
+          "k": 128,
+          "num_labels": 127
+        },
+        {
+          "cluster_seconds": 1.6456959850620478,
+          "cluster_vectors_per_second": 121529.12920454101,
+          "k": 256,
+          "num_labels": 251
+        }
+      ],
+      "thread_settings": {
+        "blas_threads": 24,
+        "omp_threads": 24,
+        "rayon_threads": 24,
+        "rotation_batch_mib": 32
+      },
+      "timings": {
+        "encode_seconds": 3.3986019908916205,
+        "pq_fit_seconds": 2.02653355919756
+      },
+      "train_rows": 32768,
+      "variant": "original"
+    },
+    {
+      "cluster_iterations": 4,
+      "codebook_size": 64,
+      "dim": 2048,
+      "implementation": "enhanced",
+      "num_subquantizers": 64,
+      "pq_iterations": 6,
+      "rows": 200000,
+      "sweep": [
+        {
+          "cluster_seconds": 0.04747919808141887,
+          "cluster_vectors_per_second": 4212371.061049378,
+          "k": 16,
+          "num_labels": 16
+        },
+        {
+          "cluster_seconds": 0.06430198810994625,
+          "cluster_vectors_per_second": 3110323.737705148,
+          "k": 32,
+          "num_labels": 32
+        },
+        {
+          "cluster_seconds": 0.11080091004259884,
+          "cluster_vectors_per_second": 1805039.326149103,
+          "k": 64,
+          "num_labels": 64
+        },
+        {
+          "cluster_seconds": 0.20486494386568666,
+          "cluster_vectors_per_second": 976252.921686415,
+          "k": 128,
+          "num_labels": 128
+        },
+        {
+          "cluster_seconds": 0.31543620699085295,
+          "cluster_vectors_per_second": 634042.6227791904,
+          "k": 256,
+          "num_labels": 256
+        }
+      ],
+      "thread_settings": {
+        "blas_threads": 24,
+        "omp_threads": 24,
+        "rayon_threads": 24,
+        "rotation_batch_mib": 32
+      },
+      "timings": {
+        "encode_seconds": 0.14864302799105644,
+        "pq_fit_seconds": 1.0290422742255032
+      },
+      "train_rows": 32768,
+      "variant": "enhanced_simd"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+/target
+/.artifacts
+/.benchmarks
+/.venv
+/.pytest_cache
+/python/pqk/__pycache__
+**/__pycache__/
+*.pyc
+*.pyo
+*.so
+*.dylib
+*.egg-info/
