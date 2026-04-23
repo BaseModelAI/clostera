@@ -615,7 +615,7 @@ def render_hero_asset(args: argparse.Namespace, suite_payload: dict, large_paylo
     ax.text(
         0.05,
         0.695,
-        "A from-scratch Rust rebuild of PQk-means with deterministic initialization,\n"
+        "A from-scratch Rust rebuild of the original pqkmeans project with deterministic initialization,\n"
         "full-core CPU execution, parquet-native ingestion, out-of-core raw-vector workflows, and automatic K selection.",
         fontsize=17,
         color=phosphor_dim,
@@ -968,7 +968,7 @@ def toy_visualization(output_path: Path) -> None:
     axes[0].scatter(vectors[:, 0], vectors[:, 1], c=truth, s=10, cmap=cmap, alpha=0.8)
     axes[0].set_title("Ground truth clusters")
     axes[1].scatter(vectors[:, 0], vectors[:, 1], c=predicted, s=10, cmap=cmap, alpha=0.8)
-    axes[1].set_title("PQKMeans prediction")
+    axes[1].set_title("clostera prediction")
     for axis in axes:
         axis.set_xlabel("x0")
         axis.set_ylabel("x1")

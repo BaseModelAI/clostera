@@ -57,7 +57,7 @@ def build_notebook() -> dict:
         markdown_cell(
             """# clostera Tutorial
 
-This notebook is a **hands-on tutorial** for using `clostera`, the Rust implementation of PQk-means. It focuses on the public API and the workflows you are most likely to use in practice:
+This notebook is a **hands-on tutorial** for using `clostera`, the Rust rewrite of the original `pqkmeans` project. It focuses on the public API and the workflows you are most likely to use in practice:
 
 1. Use the high-level `Clusterer` API
 2. Cluster with a known number of clusters (`K`)
@@ -185,7 +185,7 @@ plt.show()
         markdown_cell(
             """## 4. Need maximum throughput? Use `fastest=True`
 
-`fastest=True` turns off OPQ and uses the plain PQ path. That usually gives the best end-to-end throughput, at the cost of somewhat worse reconstruction quality. The main speed win is in encoder training and encoding, not in the final PQk-means assignment loop itself.
+`fastest=True` turns off OPQ and uses the plain PQ path. That usually gives the best end-to-end throughput, at the cost of somewhat worse reconstruction quality. The main speed win is in encoder training and encoding, not in the final compressed assignment loop itself.
 """
         ),
         code_cell(

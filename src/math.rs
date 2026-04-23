@@ -138,7 +138,7 @@ pub fn rotation_batch_mib(default_target: usize) -> usize {
     static OVERRIDE: OnceLock<Option<usize>> = OnceLock::new();
     OVERRIDE
         .get_or_init(|| {
-            std::env::var("PQK_ROTATION_BATCH_MIB")
+            std::env::var("CLOSTERA_ROTATION_BATCH_MIB")
                 .ok()
                 .and_then(|value| value.parse::<usize>().ok())
                 .filter(|&value| value > 0)

@@ -5,10 +5,10 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::autok::{AutoKMethod, analyze_k_candidates as analyze_k_candidates_impl};
-use crate::error::PqkError;
+use crate::error::ClosteraError;
 use crate::{PqKMeans, ProductQuantizer};
 
-fn to_py_err(error: PqkError) -> PyErr {
+fn to_py_err(error: ClosteraError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 

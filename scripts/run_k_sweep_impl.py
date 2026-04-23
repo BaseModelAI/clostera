@@ -85,9 +85,9 @@ def apply_thread_settings(args: argparse.Namespace) -> dict[str, int | None]:
         os.environ.pop("RAYON_NUM_THREADS", None)
 
     if args.rotation_batch_mib > 0:
-        os.environ["PQK_ROTATION_BATCH_MIB"] = str(args.rotation_batch_mib)
+        os.environ["CLOSTERA_ROTATION_BATCH_MIB"] = str(args.rotation_batch_mib)
     else:
-        os.environ.pop("PQK_ROTATION_BATCH_MIB", None)
+        os.environ.pop("CLOSTERA_ROTATION_BATCH_MIB", None)
 
     return {
         "blas_threads": args.blas_threads if args.blas_threads > 0 else None,

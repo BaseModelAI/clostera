@@ -49,7 +49,7 @@ struct FitProfile {
 
 impl FitProfile {
     fn from_env() -> Self {
-        let enabled = std::env::var_os("PQK_PROFILE_CLUSTER").is_some();
+        let enabled = std::env::var_os("CLOSTERA_PROFILE_CLUSTER").is_some();
         Self {
             enabled,
             ..Self::default()

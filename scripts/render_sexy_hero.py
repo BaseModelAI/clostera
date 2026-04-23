@@ -53,10 +53,10 @@ def render_hero():
     ax.imshow(Z, extent=(0, 1, 0, 1), cmap="Blues", alpha=0.1, aspect="auto", zorder=0)
 
     # --- Header Area ---
-    ax.text(0.05, 0.88, "PQK ENGINE", color=THEME["blue"], fontsize=12, weight="bold")
+    ax.text(0.05, 0.88, "CLOSTERA ENGINE", color=THEME["blue"], fontsize=12, weight="bold")
     ax.text(0.05, 0.74, "Billion-Scale Clustering\nOn Your Laptop", 
             color=THEME["text"], fontsize=36, weight="bold", linespacing=1.1, va="top")
-    ax.text(0.05, 0.44, "The high-performance Rust rebuild of PQk-means.\nOptimized for 2026 hardware. Engineered for scale.", 
+    ax.text(0.05, 0.44, "The high-performance Rust rebuild of the original pqkmeans project.\nOptimized for 2026 hardware. Engineered for scale.", 
             color=THEME["subtext"], fontsize=14, va="top", linespacing=1.4)
 
     # Tech Stack Badges

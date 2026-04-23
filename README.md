@@ -42,7 +42,7 @@ clusterer = clostera.Clusterer(k=256, fastest=True)  # K = number of clusters
 labels = clusterer.fit_transform(vectors)
 ```
 
-`fastest=True` turns off OPQ and uses the plain PQ path. That is the right choice when end-to-end throughput matters more than reconstruction quality. The main speed win is in encoder training and encoding; the final PQk-means assignment stage itself is already fast in both modes.
+`fastest=True` turns off OPQ and uses the plain PQ path. That is the right choice when end-to-end throughput matters more than reconstruction quality. The main speed win is in encoder training and encoding; the final compressed assignment stage itself is already fast in both modes.
 
 ### Out-of-core from parquet
 
@@ -59,7 +59,7 @@ The original repository proved a powerful idea: by clustering in PQ code space i
 
 `clostera` asks the obvious follow-up question:
 
-> what happens if you rebuild PQk-means properly for modern hardware and modern Python workflows?
+> what happens if you rebuild the original `pqkmeans` project properly for modern hardware and modern Python workflows?
 
 On the committed deterministic `10M x 2048` checkpoint, the answer is not subtle.
 
@@ -524,7 +524,7 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | --- | --- | --- | --- |
 | `encoder` | `PQEncoder` | `required` | Trained encoder that defines the codebooks. |
 | `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables Rust-side automatic number-of-clusters selection over candidate values in PQ code space. |
-| `iterations` | `int` | `20` | Number of PQk-means update rounds. |
+| `iterations` | `int` | `20` | Number of clustering update rounds. |
 | `seed` | `int` | `0` | Deterministic seed for cluster-center initialization. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
@@ -545,10 +545,10 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `num_subquantizers` | `int \| None` | `None` | Optional encoder-side PQ subspace count when `encoder` is omitted. |
 | `codebook_size` | `int` | `256` | Optional encoder-side codebook size when `encoder` is omitted. |
 | `encoder_iterations` | `int` | `20` | Encoder training iterations used when `encoder` is omitted. |
-| `seed` | `int` | `0` | Deterministic seed shared by the implicit encoder and the PQk-means clusterer. |
+| `seed` | `int` | `0` | Deterministic seed shared by the implicit encoder and the clusterer. |
 | `opq_iterations` | `int` | `3` | OPQ refinement steps used by the implicit encoder. |
 | `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables Rust-side automatic number-of-clusters selection over candidate values in PQ code space. |
-| `iterations` | `int` | `20` | Number of PQk-means update rounds. |
+| `iterations` | `int` | `20` | Number of clustering update rounds. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
@@ -579,7 +579,7 @@ When `k=None`, fitting also populates:
 
 | Environment variable | Meaning |
 | --- | --- |
-| `PQK_ROTATION_BATCH_MIB` | Override the default OPQ rotation batch target in MiB for benchmarking or machine-specific tuning. |
+| `CLOSTERA_ROTATION_BATCH_MIB` | Override the default OPQ rotation batch target in MiB for benchmarking or machine-specific tuning. |
 
 ## Reproducing the benchmark artifacts
 
