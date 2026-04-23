@@ -9,7 +9,8 @@ description = "Modern Rust implementation of PQk-means for large-scale clusterin
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
-authors = [{ name = "Codex" }]
+authors = [{ name = "Jacek Dąbrowski", email = "ponythewhite@gmail.com" }]
+maintainers = [{ name = "BaseModelAI" }]
 keywords = ["clustering", "product-quantization", "pqkmeans", "vector-search", "rust", "parquet"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
@@ -31,6 +32,12 @@ dependencies = [
   "numpy>=2.0",
   "pyarrow>=15.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/BaseModelAI/pkq"
+Repository = "https://github.com/BaseModelAI/pkq"
+Issues = "https://github.com/BaseModelAI/pkq/issues"
+Releases = "https://github.com/BaseModelAI/pkq/releases"
 
 [project.optional-dependencies]
 dev = [

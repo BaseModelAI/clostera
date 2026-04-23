@@ -690,6 +690,25 @@ Relevant files:
 
 The release workflow builds wheels with `openblas-static` enabled so binary installs are as self-contained as practical.
 
+### Releasing to PyPI
+
+The PyPI project name is `pqk`.
+
+Once the one-time PyPI Trusted Publisher setup is done for:
+
+- owner: `BaseModelAI`
+- repository: `pkq`
+- workflow: `.github/workflows/release.yml`
+- environment: `pypi`
+
+the normal release path is:
+
+```bash
+python scripts/release.py 1.0.1 --commit --tag --push
+```
+
+That updates the version in the release metadata, creates the release commit, creates tag `v1.0.1`, and pushes both to `origin`. The tag push triggers the GitHub release workflow, which builds the wheels and publishes them to PyPI.
+
 ## Original project and related work
 
 ### Original implementation
