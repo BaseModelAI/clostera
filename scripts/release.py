@@ -52,8 +52,13 @@ def main() -> None:
     for path in TARGETS:
         replace_version(path, args.version)
 
+    # Refresh Cargo.lock so --locked release builds remain valid after the
+    # package version changes in Cargo.toml.
+    run("cargo", "metadata", "--format-version", "1", "--no-deps")
+
     if args.commit:
         run("git", "add", *(str(path.relative_to(REPO_ROOT)) for path in TARGETS))
+        run("git", "add", "Cargo.lock")
         run("git", "commit", "-m", f"Release v{args.version}")
 
     if args.tag:
