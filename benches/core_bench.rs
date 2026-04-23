@@ -1,4 +1,4 @@
-use _pqk::{PqKMeans, ProductQuantizer};
+use _clostera::{PqKMeans, ProductQuantizer};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use ndarray::Array2;
 
@@ -75,7 +75,7 @@ fn mixed_vectors(
 }
 
 fn criterion_benchmark(criterion: &mut Criterion) {
-    let mut group = criterion.benchmark_group("pqk");
+    let mut group = criterion.benchmark_group("clostera");
     for rows in [8_000usize, 20_000usize] {
         let vectors = synthetic_vectors(8, rows / 8, 64);
         let train = vectors.slice(ndarray::s![..4_096, ..]).to_owned();

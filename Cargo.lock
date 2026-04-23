@@ -170,6 +170,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
+name = "clostera"
+version = "1.0.0"
+dependencies = [
+ "approx",
+ "criterion",
+ "ndarray",
+ "ndarray-linalg",
+ "numpy",
+ "pyo3",
+ "rand 0.9.4",
+ "rand_chacha 0.9.0",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -848,22 +864,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
-]
-
-[[package]]
-name = "pqk"
-version = "1.0.0"
-dependencies = [
- "approx",
- "criterion",
- "ndarray",
- "ndarray-linalg",
- "numpy",
- "pyo3",
- "rand 0.9.4",
- "rand_chacha 0.9.0",
- "rayon",
- "thiserror",
 ]
 
 [[package]]

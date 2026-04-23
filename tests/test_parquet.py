@@ -7,7 +7,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sklearn.metrics import adjusted_rand_score
 
-import pqk
+import clostera
 from tests.test_correctness import synthetic_vectors
 
 
@@ -22,7 +22,7 @@ def test_parquet_fit_transform_and_cluster(tmp_path: Path) -> None:
     codes_path = tmp_path / "codes.uint8"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=4)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=4)
     encoder.fit(parquet_path, train_rows=512, batch_size=128)
     codes = encoder.transform(parquet_path, output_path=codes_path, batch_size=128)
 
@@ -30,7 +30,7 @@ def test_parquet_fit_transform_and_cluster(tmp_path: Path) -> None:
     assert codes.shape == (len(vectors), 8)
     assert codes.dtype == np.uint8
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=4)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=4)
     predicted = clusterer.fit_predict(parquet_path, batch_size=128, codes_output_path=codes_path)
 
     ari = adjusted_rand_score(truth, predicted)
@@ -42,14 +42,14 @@ def test_clusterer_parquet_fit_transform_respects_max_ram(tmp_path: Path) -> Non
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    clusterer = pqk.Clusterer(k=4)
+    clusterer = clostera.Clusterer(k=4)
     predicted = clusterer.fit_transform(
         parquet_path,
         batch_size=128,
         max_ram_bytes=512 * 1024,
     )
 
-    assert isinstance(clusterer.encoder_, pqk.OPQEncoder)
+    assert isinstance(clusterer.encoder_, clostera.OPQEncoder)
     ari = adjusted_rand_score(truth, predicted)
     assert ari > 0.85
 
@@ -59,10 +59,10 @@ def test_parquet_cluster_respects_max_ram_with_implicit_temp_codes(tmp_path: Pat
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=6)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=6)
     encoder.fit(parquet_path, train_rows=512, batch_size=128, max_ram_bytes=256 * 1024)
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=6)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=6)
     predicted = clusterer.fit_predict(
         parquet_path,
         batch_size=128,
@@ -78,10 +78,10 @@ def test_parquet_auto_k_respects_max_ram(tmp_path: Path) -> None:
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=16)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=16)
     encoder.fit(parquet_path, train_rows=512, batch_size=128, max_ram_bytes=256 * 1024)
 
-    clusterer = pqk.PQKMeans(
+    clusterer = clostera.PQKMeans(
         encoder=encoder,
         k=None,
         iterations=8,
@@ -105,7 +105,7 @@ def test_parquet_opq_cluster_respects_max_ram(tmp_path: Path) -> None:
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    encoder = pqk.PQEncoder(
+    encoder = clostera.PQEncoder(
         num_subquantizers=8,
         codebook_size=24,
         iterations=8,
@@ -114,7 +114,7 @@ def test_parquet_opq_cluster_respects_max_ram(tmp_path: Path) -> None:
     )
     encoder.fit(parquet_path, train_rows=384, batch_size=128, max_ram_bytes=512 * 1024)
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=8)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=8)
     predicted = clusterer.fit_predict(
         parquet_path,
         batch_size=128,
@@ -130,7 +130,7 @@ def test_opqmeans_parquet_lazy_fit_respects_max_ram(tmp_path: Path) -> None:
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    clusterer = pqk.OPQMeans(
+    clusterer = clostera.OPQMeans(
         k=4,
         iterations=8,
         seed=18,
@@ -154,7 +154,7 @@ def test_parquet_fit_raises_when_train_sample_exceeds_max_ram(tmp_path: Path) ->
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=10)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=10)
 
     try:
         encoder.fit(

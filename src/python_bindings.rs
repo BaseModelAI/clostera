@@ -12,7 +12,7 @@ fn to_py_err(error: PqkError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
-#[pyclass(module = "pqk._pqk", name = "_RustProductQuantizer")]
+#[pyclass(module = "clostera._clostera", name = "_RustProductQuantizer")]
 pub struct PyProductQuantizer {
     inner: ProductQuantizer,
 }
@@ -131,7 +131,7 @@ impl PyProductQuantizer {
     }
 }
 
-#[pyclass(module = "pqk._pqk", name = "_RustPQKMeans")]
+#[pyclass(module = "clostera._clostera", name = "_RustPQKMeans")]
 pub struct PyPqKMeans {
     inner: PqKMeans,
 }
@@ -346,7 +346,7 @@ impl PyPqKMeans {
 }
 
 #[pymodule]
-fn _pqk(_py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _clostera(_py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProductQuantizer>()?;
     module.add_class::<PyPqKMeans>()?;
     Ok(())

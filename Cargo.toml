@@ -1,5 +1,5 @@
 [package]
-name = "pqk"
+name = "clostera"
 version = "1.0.0"
 edition = "2024"
 
@@ -10,7 +10,7 @@ openblas-static = ["ndarray-linalg/openblas-static"]
 python = ["dep:numpy", "dep:pyo3", "pyo3/extension-module"]
 
 [lib]
-name = "_pqk"
+name = "_clostera"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

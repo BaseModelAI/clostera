@@ -3,7 +3,7 @@
 /.benchmarks
 /.venv
 /.pytest_cache
-/python/pqk/__pycache__
+/python/clostera/__pycache__
 **/__pycache__/
 *.pyc
 *.pyo

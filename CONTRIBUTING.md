@@ -22,7 +22,7 @@ cargo bench --bench core_bench
 ```bash
 python scripts/benchmark_suite.py \
   --output-dir .artifacts/benchmark-suite \
-  --baseline-python .artifacts/pqk-baseline/.artifacts/venv-baseline313/bin/python \
+  --baseline-python .artifacts/clostera-baseline/.artifacts/venv-baseline313/bin/python \
   --original-python "$(which python)" \
   --enhanced-python "$(which python)" \
   --blas-threads 1 \

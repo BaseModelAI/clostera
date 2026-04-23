@@ -1,12 +1,12 @@
-# pqk: The Billion-Vector Resurrection
+# clostera: The Billion-Vector Resurrection
 
 <p align="center">
-  <img src="docs/assets/pq_hyperhero.png" alt="pqk benchmark summary" width="100%">
+  <img src="docs/assets/clostera_hero.png" alt="clostera benchmark summary" width="100%">
 </p>
 
 **They told you that clustering massive high-dimensional vector collections on a single machine was a fool's errand. They said you needed a cluster, a distributed headache, and a cloud bill large enough to ruin your week. They were wrong.**
 
-`pqk` is a from-scratch Rust rebuild of <a href="https://github.com/DwangoMediaVillage/pqkmeans">the original `pqkmeans` repository</a>, aimed at the workloads that made that project exciting in the first place: extremely large vector collections, high dimensionality, single-machine practicality, and performance that is measured rather than hoped for.
+`clostera` is a from-scratch Rust rebuild of <a href="https://github.com/DwangoMediaVillage/pqkmeans">the original `pqkmeans` repository</a>, aimed at the workloads that made that project exciting in the first place: extremely large vector collections, high dimensionality, single-machine practicality, and performance that is measured rather than hoped for.
 
 This is not a thin wrapper around old code. It is a modern rewrite with a new Rust core, a NumPy-first Python layer, parquet and out-of-core workflows, deterministic benchmarks, automatic number-of-clusters (`K`) selection, Apple Silicon support, and wheels that install like a normal Python package.
 
@@ -15,7 +15,7 @@ This is not a thin wrapper around old code. It is a modern rewrite with a new Ru
 </p>
 
 ```bash
-pip install pqk
+pip install clostera
 ```
 
 ## ⚡️ Quick Start: It just works
@@ -24,10 +24,10 @@ pip install pqk
 
 ```python
 import numpy as np
-import pqk
+import clostera
 
 vectors = np.load("vectors.npy").astype(np.float32)
-clusterer = pqk.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
 labels = clusterer.fit_transform(vectors)
 
 print(clusterer.selected_k_)  # selected K = selected number of clusters
@@ -38,7 +38,7 @@ That is the default story: one object, raw vectors in, labels out, OPQ-enabled q
 ### The fastest path
 
 ```python
-clusterer = pqk.Clusterer(k=256, fastest=True)  # K = number of clusters
+clusterer = clostera.Clusterer(k=256, fastest=True)  # K = number of clusters
 labels = clusterer.fit_transform(vectors)
 ```
 
@@ -47,7 +47,7 @@ labels = clusterer.fit_transform(vectors)
 ### Out-of-core from parquet
 
 ```python
-clusterer = pqk.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
 labels = clusterer.fit_transform("vectors.parquet")
 ```
 
@@ -57,13 +57,13 @@ If the original float vectors do not fit comfortably in RAM, add `max_ram_bytes=
 
 The original repository proved a powerful idea: by clustering in PQ code space instead of dense float space, single-machine clustering suddenly stops sounding ridiculous. That idea aged well. The surrounding implementation did not.
 
-`pqk` asks the obvious follow-up question:
+`clostera` asks the obvious follow-up question:
 
 > what happens if you rebuild PQk-means properly for modern hardware and modern Python workflows?
 
 On the committed deterministic `10M x 2048` checkpoint, the answer is not subtle.
 
-| Metric (`10M x 2048`) | original | `pqk-fastest` | `pqk-quality` |
+| Metric (`10M x 2048`) | original | `clostera-fastest` | `clostera-quality` |
 | --- | ---: | ---: | ---: |
 | Encode time | `222.94s` | `7.24s` | `131.34s` |
 | Cluster time | `80.19s` | `4.50s` | `4.39s` |
@@ -85,7 +85,7 @@ That means:
 
 At billion-vector scale, the algorithm is only half the story. Memory movement is usually the real bottleneck.
 
-`pqk` is built around that reality:
+`clostera` is built around that reality:
 
 - raw `numpy.ndarray` input works out of the box
 - parquet is a first-class input format
@@ -96,10 +96,10 @@ At billion-vector scale, the algorithm is only half the story. Memory movement i
 
 This is the practical difference between a paper result and a pipeline you can actually operate.
 
-### A 2D example using k-means, pqk, and pqk-fastest
+### A 2D example using k-means, clostera, and clostera-fastest
 
 <p align="center">
-  <img src="docs/assets/kmeans_vs_pqkmeans_2d.png" alt="2D comparison of k-means, pqk, and pqk-fastest" width="100%">
+  <img src="docs/assets/kmeans_vs_clostera_2d.png" alt="2D comparison of k-means, clostera, and clostera-fastest" width="100%">
 </p>
 
 ### Large-scale evaluation
@@ -112,7 +112,7 @@ This is the practical difference between a paper result and a pipeline you can a
 
 Choosing `K` (the number of clusters) used to mean elbow plots, trial-and-error, and pretending you were more certain than you really were.
 
-`pqk` lets you pass `k=None` to `Clusterer`, `PQKMeans`, or `OPQMeans` when you do not know the number of clusters in advance. The candidate analysis runs in Rust, reuses the already-trained encoder and the already-encoded PQ code matrix, and does **not** regenerate the expensive intermediate artifacts for each candidate number of clusters (`K`).
+`clostera` lets you pass `k=None` to `Clusterer`, `PQKMeans`, or `OPQMeans` when you do not know the number of clusters in advance. The candidate analysis runs in Rust, reuses the already-trained encoder and the already-encoded PQ code matrix, and does **not** regenerate the expensive intermediate artifacts for each candidate number of clusters (`K`).
 
 On the committed deterministic benchmark sweep, the default `centroid_silhouette` selector recovered the exact true cluster count in `20/20` cases.
 
@@ -127,7 +127,7 @@ On the committed deterministic benchmark sweep, the default `centroid_silhouette
 
 ## 💎 The Obsidian Core: Engineered for modern silicon
 
-`pqk` is built for people who care about practical speed, reproducibility, and a sane deployment story.
+`clostera` is built for people who care about practical speed, reproducibility, and a sane deployment story.
 
 - `Clusterer` is the simple default API for normal use.
 - `fastest=True` gives you the maximum-throughput plain-PQ path.
@@ -143,9 +143,9 @@ On the committed deterministic benchmark sweep, the default `centroid_silhouette
 
 ## 🔁 From research repo to production rewrite
 
-The original project matters because it proved the idea. `pqk` exists because that idea deserved a modern implementation.
+The original project matters because it proved the idea. `clostera` exists because that idea deserved a modern implementation.
 
-| Area | Original `pqkmeans` | `pqk` |
+| Area | Original `pqkmeans` | `clostera` |
 | --- | --- | --- |
 | Core implementation | Older Python/C++ reference stack | Rust core with `PyO3` bindings and `maturin` packaging |
 | PQ codebook initialization | Basic point-picked initialization | Deterministic PCA-quantile seeding with deterministic fallback |
@@ -174,13 +174,13 @@ Thread settings used for the max-throughput configuration:
 | Variant | Encode s | Cluster s | Recon MSE | Purity |
 | --- | ---: | ---: | ---: | ---: |
 | original | `222.94` | `80.19` | `0.15160` | `0.6573` |
-| pqk-fastest | `7.24` | `4.50` | `0.12354` | `1.0000` |
-| pqk-quality | `131.34` | `4.39` | `0.05494` | `1.0000` |
+| clostera-fastest | `7.24` | `4.50` | `0.12354` | `1.0000` |
+| clostera-quality | `131.34` | `4.39` | `0.05494` | `1.0000` |
 
 How to read that table:
 
-- `pqk-fastest` is the throughput configuration. It is the answer when raw encode speed matters most.
-- `pqk-quality` is the quality configuration. It spends more time on rotation but cuts reconstruction MSE by `2.25x` versus `pqk-fastest` and by `2.76x` versus the original implementation.
+- `clostera-fastest` is the throughput configuration. It is the answer when raw encode speed matters most.
+- `clostera-quality` is the quality configuration. It spends more time on rotation but cuts reconstruction MSE by `2.25x` versus `clostera-fastest` and by `2.76x` versus the original implementation.
 - Even before OPQ, the Rust rewrite already beats the original implementation on both throughput and cluster quality.
 
 <p align="center">
@@ -191,7 +191,7 @@ How to read that table:
 
 We also ran a deterministic `K` sweep on the same `200k x 2048` block-mixed family used in the benchmark suite. Here `K` means the number of clusters. This isolates the clustering stage: each implementation trains and encodes once, then we sweep `K = 16, 32, 64, 128, 256` over the same PQ codes.
 
-| K (number of clusters) | original cluster s | pqk-fastest cluster s | original / pqk-fastest speedup |
+| K (number of clusters) | original cluster s | clostera-fastest cluster s | original / clostera-fastest speedup |
 | --- | ---: | ---: | ---: |
 | `16` | `1.088` | `0.047` | `22.92x` |
 | `32` | `1.404` | `0.064` | `21.83x` |
@@ -201,8 +201,8 @@ We also ran a deterministic `K` sweep on the same `200k x 2048` block-mixed fami
 
 What this sweep says:
 
-- The original implementation slows steadily as `K` rises and stays well behind `pqk-fastest` at every point in the published sweep.
-- The important point is not just the ranking. It is that `pqk-fastest` keeps clustering comfortably sub-second through `K = 256` clusters on `200k x 2048`, while the original implementation stays well above the one-second mark.
+- The original implementation slows steadily as `K` rises and stays well behind `clostera-fastest` at every point in the published sweep.
+- The important point is not just the ranking. It is that `clostera-fastest` keeps clustering comfortably sub-second through `K = 256` clusters on `200k x 2048`, while the original implementation stays well above the one-second mark.
 
 <p align="center">
   <img src="docs/assets/benchmark_k_sweep.png" alt="Clustering time versus K (number of clusters) on deterministic block mixed data" width="88%">
@@ -212,7 +212,7 @@ What this sweep says:
 
 We also fixed the algorithm configuration at `K = 64` clusters, `M = 64`, `Ks = 64` and swept the deterministic `2048`-dimensional block-mixed dataset from `50k` to `800k` rows. Each point below uses a `16,384`-row warm-up and reports the median of `3` timing runs, so the curve reflects steady-state runtime rather than first-call overhead.
 
-| N | original encode s | pqk-fastest encode s | Encode speedup | original cluster s | pqk-fastest cluster s | Cluster speedup |
+| N | original encode s | clostera-fastest encode s | Encode speedup | original cluster s | clostera-fastest cluster s | Cluster speedup |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `50k` | `0.680` | `0.037` | `18.39x` | `0.295` | `0.032` | `9.11x` |
 | `100k` | `1.925` | `0.073` | `26.41x` | `0.602` | `0.057` | `10.64x` |
@@ -222,8 +222,8 @@ We also fixed the algorithm configuration at `K = 64` clusters, `M = 64`, `Ks = 
 
 What this sweep says:
 
-- Encode cost is close to linear in `N` for every implementation, but the slope is radically different: `pqk-fastest` holds roughly `1.25M` to `1.54M` vectors/s once the warm-up is out of the way, while the original implementation stays near `52k` to `74k` vectors/s.
-- At fixed `K = 64` clusters, clustering also scales cleanly with dataset size. `pqk-fastest` stays about `9x` to `15x` faster than the original implementation across the full sweep.
+- Encode cost is close to linear in `N` for every implementation, but the slope is radically different: `clostera-fastest` holds roughly `1.25M` to `1.54M` vectors/s once the warm-up is out of the way, while the original implementation stays near `52k` to `74k` vectors/s.
+- At fixed `K = 64` clusters, clustering also scales cleanly with dataset size. `clostera-fastest` stays about `9x` to `15x` faster than the original implementation across the full sweep.
 - The main point for capacity planning is that scaling by `N` looks predictable, not erratic. That matters when you are extrapolating from pilot runs to hundreds of millions or billions of vectors.
 
 <p align="center">
@@ -252,9 +252,9 @@ For each scenario we track:
 
 Across the suite:
 
-- `pqk-fastest` improves encode throughput over the original implementation by `25.35x` to `32.72x`.
-- `pqk-quality` reduces reconstruction error by `2.40x` to `3.74x` relative to `pqk-fastest`.
-- on end-to-end pipeline time, `pqk-quality` is faster than the original implementation on every committed `10M`-vector suite scenario.
+- `clostera-fastest` improves encode throughput over the original implementation by `25.35x` to `32.72x`.
+- `clostera-quality` reduces reconstruction error by `2.40x` to `3.74x` relative to `clostera-fastest`.
+- on end-to-end pipeline time, `clostera-quality` is faster than the original implementation on every committed `10M`-vector suite scenario.
 - the original implementation is slower and has visibly worse clustering quality on every committed scenario.
 
 <p align="center">
@@ -267,7 +267,7 @@ Across the suite:
 
 ## 🍏 Apple Silicon is a first-class target
 
-Modern ARM machines are not a side quest. `pqk` treats them like real production hardware.
+Modern ARM machines are not a side quest. `clostera` treats them like real production hardware.
 
 - `aarch64` uses native NEON distance kernels for the common PQ subvector sizes `4`, `8`, `16`, `32`, and `64`.
 - The PQ assignment path is no longer “build a buffer and scan it later”. It now uses a fused lookup-accumulate-and-select kernel plus SIMD-backed `argmin`, which matters on Apple Silicon because clustering on PQ codes is often dominated by assignment rather than raw distance evaluation.
@@ -279,7 +279,7 @@ If you are running on Apple Silicon, this is not a Rosetta fallback story. There
 
 ## 🔧 Under the hood: better initialization, less luck
 
-One of the quietest but most important differences from the original repository is that `pqk` treats initialization like a real engineering problem instead of a footnote.
+One of the quietest but most important differences from the original repository is that `clostera` treats initialization like a real engineering problem instead of a footnote.
 
 - `PQEncoder` uses deterministic PCA-quantile initialization per subspace, rather than hoping random point picks land in a good configuration.
 - `PQKMeans` uses deterministic farthest-first seeding in PQ code space for better initial coverage.
@@ -292,14 +292,14 @@ That shows up as more stable training, fewer pathological runs, and better quali
 ### PyPI
 
 ```bash
-pip install pqk
+pip install clostera
 ```
 
 Optional extras:
 
 ```bash
-pip install "pqk[benchmarks]"
-pip install "pqk[notebook]"
+pip install "clostera[benchmarks]"
+pip install "clostera[notebook]"
 ```
 
 ### Build from source
@@ -323,12 +323,12 @@ python -m maturin develop --release --no-default-features --features openblas-st
 
 ```python
 import numpy as np
-import pqk
+import clostera
 
 rng = np.random.default_rng(7)
 vectors = rng.normal(size=(100_000, 128)).astype(np.float32)
 
-clusterer = pqk.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
 labels = clusterer.fit_transform(vectors)
 
 print(clusterer.selected_k_)  # selected K = selected number of clusters
@@ -337,21 +337,21 @@ print(clusterer.selected_k_)  # selected K = selected number of clusters
 ### Known number-of-clusters (`K`) workflow
 
 ```python
-clusterer = pqk.Clusterer(k=known_k)  # known_k = desired number of clusters
+clusterer = clostera.Clusterer(k=known_k)  # known_k = desired number of clusters
 labels = clusterer.fit_transform(vectors)
 ```
 
 ### Fastest throughput workflow with a known number of clusters (`K`)
 
 ```python
-clusterer = pqk.Clusterer(k=known_k, fastest=True)  # known_k = desired number of clusters
+clusterer = clostera.Clusterer(k=known_k, fastest=True)  # known_k = desired number of clusters
 labels = clusterer.fit_transform(vectors)
 ```
 
 ### Predict on new vectors
 
 ```python
-clusterer = pqk.Clusterer(k=known_k)  # known_k = desired number of clusters
+clusterer = clostera.Clusterer(k=known_k)  # known_k = desired number of clusters
 clusterer.fit(vectors)
 labels = clusterer.transform(vectors[:1024])
 ```
@@ -359,7 +359,7 @@ labels = clusterer.transform(vectors[:1024])
 ### Parquet workflow
 
 ```python
-clusterer = pqk.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
 labels = clusterer.fit_transform("vectors.parquet")
 ```
 
@@ -368,14 +368,14 @@ labels = clusterer.fit_transform("vectors.parquet")
 When the original float vectors do not fit in RAM, pass a parquet path or a `numpy.memmap`-backed matrix and set `max_ram_bytes`.
 
 ```python
-clusterer = pqk.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
 labels = clusterer.fit_transform(
     "vectors.parquet",
     max_ram_bytes=8 << 30,
 )
 ```
 
-With `max_ram_bytes`, `pqk` keeps the training sample bounded, streams raw vectors in batches during encoding, and automatically spills PQ codes to a temporary memmap when needed. The raw vector matrix no longer needs to fit in RAM all at once. If you already materialized the data as a normal in-memory `ndarray`, `pqk` can only bound its own additional working set; for truly out-of-core runs, use parquet or `numpy.memmap`.
+With `max_ram_bytes`, `clostera` keeps the training sample bounded, streams raw vectors in batches during encoding, and automatically spills PQ codes to a temporary memmap when needed. The raw vector matrix no longer needs to fit in RAM all at once. If you already materialized the data as a normal in-memory `ndarray`, `clostera` can only bound its own additional working set; for truly out-of-core runs, use parquet or `numpy.memmap`.
 
 ### Advanced API
 
@@ -388,16 +388,16 @@ Most users should start with `Clusterer`. The lower-level building blocks are st
 
 Use `Clusterer(fastest=True)` when you want the fastest high-level path. Use plain `PQEncoder` and `PQKMeans` when you need that same plain-PQ behavior with explicit control. Use `OPQEncoder` and `OPQMeans` when reconstruction fidelity matters more and the data has strong cross-subspace correlation.
 
-If you omit `num_subquantizers`, `pqk` infers a sensible default from the input dimensionality. For typical embeddings that lands near `sqrt(D)` code bytes while keeping each subvector wide enough to stay stable.
+If you omit `num_subquantizers`, `clostera` infers a sensible default from the input dimensionality. For typical embeddings that lands near `sqrt(D)` code bytes while keeping each subvector wide enough to stay stable.
 
 ```python
-encoder = pqk.PQEncoder()
+encoder = clostera.PQEncoder()
 encoder.fit(vectors)
 codes = encoder.transform(
     vectors,
 )
 
-clusterer = pqk.PQKMeans(encoder=encoder, k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.PQKMeans(encoder=encoder, k=None)  # choose the number of clusters (K) automatically
 labels = clusterer.fit_transform(codes)
 ```
 
@@ -405,7 +405,7 @@ labels = clusterer.fit_transform(codes)
 
 The repository includes a walkthrough notebook designed for readers who want the full visual story:
 
-- [notebooks/pqk_showcase.ipynb](notebooks/pqk_showcase.ipynb)
+- [notebooks/clostera_showcase.ipynb](notebooks/clostera_showcase.ipynb)
 
 The committed notebook embeds its static figures directly, so the visuals render in GitHub and standalone notebook viewers without depending on external image paths.
 
@@ -433,7 +433,7 @@ In the API tables below, `PathLike` means a plain path string or a `pathlib.Path
 | --- | --- | --- | --- |
 | `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables automatic number-of-clusters selection. |
 | `fastest` | `bool` | `False` | Turn off OPQ and use the maximum-throughput plain-PQ path. This usually lowers reconstruction quality but can reduce total fit time substantially on large runs. |
-| `num_subquantizers` | `int \| None` | `None` | Optional PQ subspace count. When omitted, `pqk` infers a deterministic default from the input dimensionality. |
+| `num_subquantizers` | `int \| None` | `None` | Optional PQ subspace count. When omitted, `clostera` infers a deterministic default from the input dimensionality. |
 | `codebook_size` | `int` | `256` | Number of codewords per subspace. |
 | `iterations` | `int` | `20` | Shared iteration budget for the simple high-level API. |
 | `seed` | `int` | `0` | Deterministic seed. |
@@ -441,10 +441,10 @@ In the API tables below, `PathLike` means a plain path string or a `pathlib.Path
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
-| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `pqk` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
+| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
 | `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `pqk` uses a baked-in candidate template. |
+| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
 | `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
 
 ### `Clusterer.fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, `predict(...)`
@@ -471,7 +471,7 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `num_subquantizers` | `int \| None` | `None` | Number of PQ subspaces `M`. When omitted, `pqk` infers a deterministic default from the input dimensionality. Explicit values still require the dimensionality to be divisible by `M`. |
+| `num_subquantizers` | `int \| None` | `None` | Number of PQ subspaces `M`. When omitted, `clostera` infers a deterministic default from the input dimensionality. Explicit values still require the dimensionality to be divisible by `M`. |
 | `codebook_size` | `int` | `256` | Number of codewords per subspace `Ks`. Supported range is `2..=256`. |
 | `iterations` | `int` | `20` | Number of Lloyd iterations for subspace k-means training. |
 | `seed` | `int` | `0` | Deterministic seed used for initialization fallback and reproducible training behavior. |
@@ -529,10 +529,10 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
-| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `pqk` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
+| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
 | `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `pqk` uses a baked-in candidate template. |
+| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
 | `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
 
 ### `OPQMeans`
@@ -552,10 +552,10 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
-| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `pqk` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
+| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
 | `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `pqk` uses a baked-in candidate template. |
+| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
 | `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
 
 `OPQMeans` uses the same runtime method signatures as `PQKMeans`: `fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, and `predict(...)`.
@@ -568,7 +568,7 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `parquet_column` | `str \| None` | `None` | Specific parquet vector column. |
 | `batch_size` | `int` | `65_536` | Parquet streaming batch size. |
 | `codes_output_path` | `PathLike \| None` | `None` | Optional memmap destination when raw parquet input must be encoded first. |
-| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for encoding raw vectors into PQ codes before clustering. When set and no `codes_output_path` is supplied, `pqk` creates a temporary memmap automatically. |
+| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for encoding raw vectors into PQ codes before clustering. When set and no `codes_output_path` is supplied, `clostera` creates a temporary memmap automatically. |
 
 When `k=None`, fitting also populates:
 
@@ -595,7 +595,7 @@ python scripts/generate_synthetic_dataset.py \
   --seed 11
 ```
 
-### Compare the original repo and pqk
+### Compare the original repo and clostera
 
 ```bash
 python scripts/compare_impls.py \
@@ -692,12 +692,12 @@ The release workflow builds wheels with `openblas-static` enabled so binary inst
 
 ### Releasing to PyPI
 
-The PyPI project name is `pqk`.
+The PyPI project name is `clostera`.
 
 Once the one-time PyPI Trusted Publisher setup is done for:
 
 - owner: `BaseModelAI`
-- repository: `pkq`
+- repository: `clostera`
 - workflow: `.github/workflows/release.yml`
 - environment: `pypi`
 

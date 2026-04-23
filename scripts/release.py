@@ -19,7 +19,7 @@ TARGETS = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Bump pqk version metadata, optionally commit, tag, and push a release."
+        description="Bump clostera version metadata, optionally commit, tag, and push a release."
     )
     parser.add_argument("version", help="SemVer version number, for example 1.0.1")
     parser.add_argument("--commit", action="store_true", help="Create a git commit for the version bump")

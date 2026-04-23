@@ -1,7 +1,7 @@
 use std::env;
 use std::time::Instant;
 
-use _pqk::{PqKMeans, ProductQuantizer};
+use _clostera::{PqKMeans, ProductQuantizer};
 use ndarray::Array2;
 
 struct Config {

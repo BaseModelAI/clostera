@@ -3,7 +3,7 @@ requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "pqk"
+name = "clostera"
 version = "1.0.0"
 description = "Modern Rust implementation of PQk-means for large-scale clustering with numpy and parquet workflows"
 readme = "README.md"
@@ -34,10 +34,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/BaseModelAI/pkq"
-Repository = "https://github.com/BaseModelAI/pkq"
-Issues = "https://github.com/BaseModelAI/pkq/issues"
-Releases = "https://github.com/BaseModelAI/pkq/releases"
+Homepage = "https://github.com/BaseModelAI/clostera"
+Repository = "https://github.com/BaseModelAI/clostera"
+Issues = "https://github.com/BaseModelAI/clostera/issues"
+Releases = "https://github.com/BaseModelAI/clostera/releases"
 
 [project.optional-dependencies]
 dev = [
@@ -61,7 +61,7 @@ notebook = [
 
 [tool.maturin]
 python-source = "python"
-module-name = "pqk._pqk"
+module-name = "clostera._clostera"
 features = ["python"]
 
 [tool.pytest.ini_options]

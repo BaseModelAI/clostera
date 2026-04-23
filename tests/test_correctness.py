@@ -5,7 +5,7 @@ import pickle
 import numpy as np
 from sklearn.metrics import adjusted_rand_score
 
-import pqk
+import clostera
 
 
 def synthetic_vectors(
@@ -72,7 +72,7 @@ def mixed_vectors(
 
 def test_encoder_roundtrip_is_stable() -> None:
     vectors, _ = synthetic_vectors(seed=1, clusters=4, points_per_cluster=128, dim=24)
-    encoder = pqk.PQEncoder(num_subquantizers=6, codebook_size=24, iterations=8, seed=1)
+    encoder = clostera.PQEncoder(num_subquantizers=6, codebook_size=24, iterations=8, seed=1)
     encoder.fit(vectors)
 
     codes_a = encoder.transform(vectors)
@@ -90,7 +90,7 @@ def test_encoder_roundtrip_is_stable() -> None:
 
 def test_encoder_infers_num_subquantizers_from_dimension() -> None:
     vectors, _ = synthetic_vectors(seed=17, clusters=4, points_per_cluster=128, dim=128)
-    encoder = pqk.PQEncoder()
+    encoder = clostera.PQEncoder()
     encoder.fit(vectors)
 
     codes = encoder.transform(vectors)
@@ -103,11 +103,11 @@ def test_encoder_infers_num_subquantizers_from_dimension() -> None:
 def test_encoder_fit_transform_matches_fit_then_transform() -> None:
     vectors, _ = synthetic_vectors(seed=19, clusters=4, points_per_cluster=128, dim=32)
 
-    baseline = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=19)
+    baseline = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=19)
     baseline.fit(vectors)
     expected_codes = baseline.transform(vectors)
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=19)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=19)
     actual_codes = encoder.fit_transform(vectors)
 
     np.testing.assert_array_equal(expected_codes, actual_codes)
@@ -116,31 +116,31 @@ def test_encoder_fit_transform_matches_fit_then_transform() -> None:
 def test_clusterer_fit_transform_recovers_clusters_from_raw_vectors() -> None:
     vectors, truth = synthetic_vectors(seed=41, clusters=5, points_per_cluster=180, dim=40)
 
-    clusterer = pqk.Clusterer(k=5)
+    clusterer = clostera.Clusterer(k=5)
     predicted = clusterer.fit_transform(vectors)
 
     ari = adjusted_rand_score(truth, predicted)
     assert ari > 0.95
-    assert isinstance(clusterer.encoder_, pqk.OPQEncoder)
-    assert isinstance(clusterer.clusterer_, pqk.OPQMeans)
+    assert isinstance(clusterer.encoder_, clostera.OPQEncoder)
+    assert isinstance(clusterer.clusterer_, clostera.OPQMeans)
 
 
 def test_clusterer_fastest_path_remains_available() -> None:
     vectors, truth = synthetic_vectors(seed=43, clusters=4, points_per_cluster=180, dim=32)
 
-    clusterer = pqk.Clusterer(k=4, fastest=True)
+    clusterer = clostera.Clusterer(k=4, fastest=True)
     predicted = clusterer.fit_transform(vectors)
 
     ari = adjusted_rand_score(truth, predicted)
     assert ari > 0.9
-    assert isinstance(clusterer.encoder_, pqk.PQEncoder)
-    assert not isinstance(clusterer.encoder_, pqk.OPQEncoder)
-    assert isinstance(clusterer.clusterer_, pqk.PQKMeans)
+    assert isinstance(clusterer.encoder_, clostera.PQEncoder)
+    assert not isinstance(clusterer.encoder_, clostera.OPQEncoder)
+    assert isinstance(clusterer.clusterer_, clostera.PQKMeans)
 
 
 def test_opq_encoder_defaults_to_three_iterations() -> None:
     vectors = mixed_vectors(seed=23, clusters=5, points_per_cluster=96, dim=64, block_size=8, noise=0.06)
-    encoder = pqk.OPQEncoder(num_subquantizers=8, codebook_size=16, iterations=8, seed=23)
+    encoder = clostera.OPQEncoder(num_subquantizers=8, codebook_size=16, iterations=8, seed=23)
     encoder.fit(vectors)
 
     codes = encoder.transform(vectors)
@@ -152,10 +152,10 @@ def test_opq_encoder_defaults_to_three_iterations() -> None:
 
 def test_pqkmeans_recovers_clusters_from_raw_vectors() -> None:
     vectors, truth = synthetic_vectors(seed=2, clusters=5, points_per_cluster=180, dim=40)
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=32, iterations=10, seed=2)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=32, iterations=10, seed=2)
     encoder.fit(vectors)
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=5, iterations=10, seed=2)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=5, iterations=10, seed=2)
     predicted = clusterer.fit_predict(vectors)
 
     ari = adjusted_rand_score(truth, predicted)
@@ -166,15 +166,15 @@ def test_pqkmeans_recovers_clusters_from_raw_vectors() -> None:
 
 def test_pqkmeans_transform_and_fit_transform_aliases_match_existing_api() -> None:
     vectors, _ = synthetic_vectors(seed=27, clusters=4, points_per_cluster=128, dim=32)
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=27)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=27)
     encoder.fit(vectors)
     codes = encoder.transform(vectors)
 
-    baseline = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=27)
+    baseline = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=27)
     expected_labels = baseline.fit_predict(codes)
     expected_predictions = baseline.predict(codes[:64])
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=27)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=27)
     actual_labels = clusterer.fit_transform(codes)
     actual_predictions = clusterer.transform(codes[:64])
 
@@ -184,10 +184,10 @@ def test_pqkmeans_transform_and_fit_transform_aliases_match_existing_api() -> No
 
 def test_pqkmeans_auto_k_recovers_cluster_count_from_raw_vectors() -> None:
     vectors, truth = synthetic_vectors(seed=21, clusters=6, points_per_cluster=160, dim=48, spread=0.045)
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=32, iterations=10, seed=21)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=32, iterations=10, seed=21)
     encoder.fit(vectors)
 
-    clusterer = pqk.PQKMeans(
+    clusterer = clostera.PQKMeans(
         encoder=encoder,
         k=None,
         iterations=10,
@@ -208,7 +208,7 @@ def test_pqkmeans_auto_k_recovers_cluster_count_from_raw_vectors() -> None:
 def test_clusterer_auto_k_recovers_cluster_count_with_defaults() -> None:
     vectors, truth = synthetic_vectors(seed=45, clusters=6, points_per_cluster=160, dim=48, spread=0.045)
 
-    clusterer = pqk.Clusterer(k=None)
+    clusterer = clostera.Clusterer(k=None)
     predicted = clusterer.fit_transform(vectors)
 
     assert clusterer.selected_k_ == 6
@@ -218,8 +218,8 @@ def test_clusterer_auto_k_recovers_cluster_count_with_defaults() -> None:
 
 
 def test_default_auto_k_candidates_cover_low_and_midrange_values() -> None:
-    encoder = pqk.PQEncoder()
-    clusterer = pqk.PQKMeans(encoder=encoder, k=None)
+    encoder = clostera.PQEncoder()
+    clusterer = clostera.PQKMeans(encoder=encoder, k=None)
 
     candidates = clusterer._resolve_auto_k_candidates(10_000)
 
@@ -229,9 +229,9 @@ def test_default_auto_k_candidates_cover_low_and_midrange_values() -> None:
 
 def test_pickled_models_preserve_predictions() -> None:
     vectors, _ = synthetic_vectors(seed=3, clusters=4, points_per_cluster=96, dim=24)
-    encoder = pqk.PQEncoder(num_subquantizers=6, codebook_size=24, iterations=8, seed=3)
+    encoder = clostera.PQEncoder(num_subquantizers=6, codebook_size=24, iterations=8, seed=3)
     encoder.fit(vectors)
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=3)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=3)
 
     baseline = clusterer.fit_predict(vectors)
     reloaded_encoder = pickle.loads(pickle.dumps(encoder))
@@ -243,7 +243,7 @@ def test_pickled_models_preserve_predictions() -> None:
 
 def test_clusterer_transform_matches_predict() -> None:
     vectors, _ = synthetic_vectors(seed=47, clusters=4, points_per_cluster=120, dim=32)
-    clusterer = pqk.Clusterer(k=4)
+    clusterer = clostera.Clusterer(k=4)
     clusterer.fit(vectors)
 
     via_transform = clusterer.transform(vectors[:64])
@@ -254,7 +254,7 @@ def test_clusterer_transform_matches_predict() -> None:
 
 def test_pickled_clusterer_preserves_predictions() -> None:
     vectors, _ = synthetic_vectors(seed=49, clusters=4, points_per_cluster=120, dim=32)
-    clusterer = pqk.Clusterer(k=4)
+    clusterer = clostera.Clusterer(k=4)
     baseline = clusterer.fit_transform(vectors)
 
     restored = pickle.loads(pickle.dumps(clusterer))
@@ -266,7 +266,7 @@ def test_pickled_clusterer_preserves_predictions() -> None:
 def test_opq_reduces_reconstruction_error_on_mixed_data() -> None:
     vectors = mixed_vectors(seed=9, clusters=6, points_per_cluster=128, dim=64, block_size=8, noise=0.05)
 
-    plain = pqk.PQEncoder(
+    plain = clostera.PQEncoder(
         num_subquantizers=8,
         codebook_size=16,
         iterations=8,
@@ -276,7 +276,7 @@ def test_opq_reduces_reconstruction_error_on_mixed_data() -> None:
     plain.fit(vectors)
     plain_mse = np.mean((plain.inverse_transform(plain.transform(vectors)) - vectors) ** 2)
 
-    opq = pqk.PQEncoder(
+    opq = clostera.PQEncoder(
         num_subquantizers=8,
         codebook_size=16,
         iterations=8,
@@ -293,7 +293,7 @@ def test_opq_reduces_reconstruction_error_on_mixed_data() -> None:
 def test_opqmeans_lazy_fits_opq_encoder_from_raw_vectors() -> None:
     vectors, truth = synthetic_vectors(seed=27, clusters=5, points_per_cluster=160, dim=48, spread=0.05)
 
-    clusterer = pqk.OPQMeans(
+    clusterer = clostera.OPQMeans(
         k=5,
         iterations=10,
         seed=27,
@@ -303,7 +303,7 @@ def test_opqmeans_lazy_fits_opq_encoder_from_raw_vectors() -> None:
     )
     predicted = clusterer.fit_predict(vectors)
 
-    assert isinstance(clusterer.encoder, pqk.OPQEncoder)
+    assert isinstance(clusterer.encoder, clostera.OPQEncoder)
     assert clusterer.encoder.opq_iterations == 3
     assert clusterer.encoder.rotation is not None
     ari = adjusted_rand_score(truth, predicted)
@@ -311,9 +311,9 @@ def test_opqmeans_lazy_fits_opq_encoder_from_raw_vectors() -> None:
 
 
 def test_opqmeans_rejects_plain_encoder() -> None:
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=31)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=31)
     try:
-        pqk.OPQMeans(encoder=encoder, k=4)
+        clostera.OPQMeans(encoder=encoder, k=4)
     except ValueError as error:
         assert "opq_iterations" in str(error)
     else:
@@ -330,10 +330,10 @@ def test_memmap_vectors_respect_max_ram(tmp_path) -> None:
 
     memmap_vectors = np.memmap(memmap_path, mode="r", dtype=np.float32, shape=vectors.shape)
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=12)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=12)
     encoder.fit(memmap_vectors, train_rows=512, max_ram_bytes=256 * 1024)
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=8, seed=12)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=8, seed=12)
     predicted = clusterer.fit_predict(memmap_vectors, max_ram_bytes=4 * 1024)
 
     ari = adjusted_rand_score(truth, predicted)

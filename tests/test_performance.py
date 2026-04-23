@@ -5,7 +5,7 @@ import time
 import numpy as np
 import pytest
 
-import pqk
+import clostera
 from tests.test_correctness import synthetic_vectors
 
 
@@ -14,7 +14,7 @@ def test_end_to_end_performance_smoke() -> None:
     vectors, _ = synthetic_vectors(seed=5, clusters=8, points_per_cluster=2_500, dim=64)
     train = vectors[:4_096]
 
-    encoder = pqk.PQEncoder(num_subquantizers=8, codebook_size=32, iterations=8, seed=5)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=32, iterations=8, seed=5)
 
     start = time.perf_counter()
     encoder.fit(train)
@@ -24,7 +24,7 @@ def test_end_to_end_performance_smoke() -> None:
     codes = encoder.transform(vectors)
     encode_seconds = time.perf_counter() - start
 
-    clusterer = pqk.PQKMeans(encoder=encoder, k=8, iterations=8, seed=5)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=8, iterations=8, seed=5)
     start = time.perf_counter()
     labels = clusterer.fit_predict(codes)
     cluster_seconds = time.perf_counter() - start

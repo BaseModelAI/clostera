@@ -65,7 +65,7 @@ impl FitProfile {
             return;
         }
         eprintln!(
-            "pqk_profile rows={rows} k={k} iterations={iterations} init_s={:.6} assign_total_s={:.6} assign_build_lookup_s={:.6} assign_eval_s={:.6} update_total_s={:.6} update_counts_s={:.6} update_vote_s={:.6} update_reseed_s={:.6}",
+            "clostera_profile rows={rows} k={k} iterations={iterations} init_s={:.6} assign_total_s={:.6} assign_build_lookup_s={:.6} assign_eval_s={:.6} update_total_s={:.6} update_counts_s={:.6} update_vote_s={:.6} update_reseed_s={:.6}",
             self.init_seconds.as_secs_f64(),
             self.assign_total_seconds.as_secs_f64(),
             self.assign_build_lookup_seconds.as_secs_f64(),

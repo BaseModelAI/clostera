@@ -21,11 +21,11 @@ from ._io import (
     sample_array_rows,
     sample_parquet_rows,
 )
-from ._pqk import _RustPQKMeans, _RustProductQuantizer
+from ._clostera import _RustPQKMeans, _RustProductQuantizer
 
 
 def _temporary_codes_path() -> Path:
-    handle = tempfile.NamedTemporaryFile(prefix="pqk-codes-", suffix=".uint8", delete=False)
+    handle = tempfile.NamedTemporaryFile(prefix="clostera-codes-", suffix=".uint8", delete=False)
     handle.close()
     return Path(handle.name)
 

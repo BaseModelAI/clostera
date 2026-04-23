@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Compare the original implementation, pqk, and optional internal reference variants.")
+    parser = argparse.ArgumentParser(description="Compare the original implementation, clostera, and optional internal reference variants.")
     parser.add_argument("--dataset-dir", type=Path, required=True)
     parser.add_argument("--baseline-python", type=Path)
     parser.add_argument("--original-python", type=Path, required=True)

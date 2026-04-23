@@ -10,7 +10,18 @@ import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyBboxPatch
 
-import pqk
+import clostera
+
+
+plt.rcParams.update(
+    {
+        "axes.labelsize": 13,
+        "xtick.labelsize": 11.5,
+        "ytick.labelsize": 11.5,
+        "legend.fontsize": 11.5,
+        "legend.title_fontsize": 12,
+    }
+)
 
 
 VARIANT_ALIASES = {
@@ -23,15 +34,15 @@ VARIANT_ALIASES = {
 VARIANT_LABELS = {
     "original": "original",
     "baseline": "Rust Baseline",
-    "enhanced_simd": "pqk-fastest",
-    "enhanced_opq": "pqk-quality",
+    "enhanced_simd": "clostera-fastest",
+    "enhanced_opq": "clostera-quality",
 }
 
 VARIANT_SHORT_LABELS = {
     "original": "original",
     "baseline": "Baseline",
-    "enhanced_simd": "pqk-fastest",
-    "enhanced_opq": "pqk-quality",
+    "enhanced_simd": "clostera-fastest",
+    "enhanced_opq": "clostera-quality",
 }
 
 VARIANT_COLORS = {
@@ -585,7 +596,7 @@ def render_hero_asset(args: argparse.Namespace, suite_payload: dict, large_paylo
     ax.text(
         0.05,
         0.965,
-        "pqk // single-machine billion-vector clustering",
+        "clostera // single-machine billion-vector clustering",
         fontsize=14,
         weight="bold",
         color=phosphor_green,
@@ -668,7 +679,7 @@ def render_hero_asset(args: argparse.Namespace, suite_payload: dict, large_paylo
         height=0.125,
         headline=f"{opq_mse_gain:.1f}x",
         title="lower reconstruction MSE with OPQ",
-        detail="Versus pqk-fastest on the 10M x 2048 checkpoint",
+        detail="Versus clostera-fastest on the 10M x 2048 checkpoint",
         accent=phosphor_green_soft,
         facecolor=card_face,
         edgecolor=card_edge,
@@ -763,7 +774,7 @@ def render_original_style_teaser(output_path: Path) -> None:
 
     classic_centers, _ = fit_lloyd_kmeans(vectors, k=k, seed=seed, iterations=35)
 
-    pq_clusterer = pqk.Clusterer(
+    pq_clusterer = clostera.Clusterer(
         k=k,
         num_subquantizers=2,
         codebook_size=32,
@@ -775,7 +786,7 @@ def render_original_style_teaser(output_path: Path) -> None:
         np.asarray(pq_clusterer.cluster_centers_, dtype=np.uint8)
     )
 
-    fast_clusterer = pqk.Clusterer(
+    fast_clusterer = clostera.Clusterer(
         k=k,
         fastest=True,
         num_subquantizers=2,
@@ -846,7 +857,7 @@ def render_original_style_teaser(output_path: Path) -> None:
     axes[2].scatter(vectors[:, 0], vectors[:, 1], c="black", s=13, marker="D", linewidths=0.0, alpha=0.92)
     axes[2].scatter(fast_centers[:, 0], fast_centers[:, 1], c="red", s=78, edgecolors="white", linewidths=0.7)
 
-    for axis, title in zip(axes, ["(a) k-means", "(b) pqk", "(c) pqk-fastest"]):
+    for axis, title in zip(axes, ["(a) k-means", "(b) clostera", "(c) clostera-fastest"]):
         axis.set_xlim(x_min, x_max)
         axis.set_ylim(y_min, y_max)
         axis.set_xticks([])
@@ -946,9 +957,9 @@ def toy_visualization(output_path: Path) -> None:
     vectors = np.ascontiguousarray(np.vstack(points), dtype=np.float32)
     truth = np.asarray(truth, dtype=np.int32)
 
-    encoder = pqk.PQEncoder(num_subquantizers=2, codebook_size=16, iterations=10, seed=5)
+    encoder = clostera.PQEncoder(num_subquantizers=2, codebook_size=16, iterations=10, seed=5)
     encoder.fit(vectors)
-    clusterer = pqk.PQKMeans(encoder=encoder, k=4, iterations=10, seed=5)
+    clusterer = clostera.PQKMeans(encoder=encoder, k=4, iterations=10, seed=5)
     predicted = clusterer.fit_predict(vectors)
 
     cmap = cluster_cmap(4)
@@ -983,7 +994,7 @@ def main() -> None:
     render_n_sweep_asset(args.output_dir / "benchmark_n_sweep.png", n_sweep_payload)
     render_auto_k_asset(args.output_dir / "benchmark_auto_k_methods.png", auto_k_payload)
     render_hero_asset(args, suite_payload, large_payload, auto_k_payload)
-    render_original_style_teaser(args.output_dir / "kmeans_vs_pqkmeans_2d.png")
+    render_original_style_teaser(args.output_dir / "kmeans_vs_clostera_2d.png")
     render_large_scale_table(args.output_dir / "large_scale_evaluation_table.png", large_payload)
     toy_visualization(args.output_dir / "clustering_visualization.png")
 

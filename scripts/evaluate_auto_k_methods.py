@@ -10,8 +10,8 @@ from typing import Any
 
 import numpy as np
 
-import pqk
-from pqk._pqk import _RustPQKMeans
+import clostera
+from clostera._clostera import _RustPQKMeans
 
 from generate_synthetic_dataset import (
     generate_chunk,
@@ -196,7 +196,7 @@ def analyze_case(
         chunk_rows=chunk_rows,
     )
 
-    encoder = pqk.PQEncoder(
+    encoder = clostera.PQEncoder(
         num_subquantizers=scenario.num_subquantizers,
         codebook_size=scenario.codebook_size,
         iterations=scenario.pq_iterations,

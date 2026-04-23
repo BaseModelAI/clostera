@@ -94,7 +94,7 @@ def render_hero():
     draw_card(0.75, 0.12, 0.21, 0.36, stats["auto_k"], "AUTO-K MATCH", "Centroid Silhouette", THEME["blue"])
 
     # --- Footer ---
-    ax.text(0.95, 0.05, "pqk // v1.0.0", color=THEME["subtext"], fontsize=8, ha="right")
+    ax.text(0.95, 0.05, "clostera // v1.0.0", color=THEME["subtext"], fontsize=8, ha="right")
 
     plt.savefig("docs/assets/benchmark_hero_new.png", dpi=120, bbox_inches="tight", pad_inches=0)
     print("New hero asset generated: docs/assets/benchmark_hero_new.png")

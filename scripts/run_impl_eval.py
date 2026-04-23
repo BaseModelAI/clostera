@@ -115,7 +115,7 @@ def make_encoder(args: argparse.Namespace):
         )
         return encoder
 
-    import pqk
+    import clostera
 
     encoder_kwargs = {
         "num_subquantizers": args.num_subquantizers,
@@ -125,7 +125,7 @@ def make_encoder(args: argparse.Namespace):
     }
     if args.implementation == "enhanced":
         encoder_kwargs["opq_iterations"] = args.opq_iterations
-    encoder = pqk.PQEncoder(**encoder_kwargs)
+    encoder = clostera.PQEncoder(**encoder_kwargs)
     return encoder
 
 
@@ -140,9 +140,9 @@ def make_clusterer(args: argparse.Namespace, encoder: Any):
             verbose=False,
         )
 
-    import pqk
+    import clostera
 
-    return pqk.PQKMeans(
+    return clostera.PQKMeans(
         encoder=encoder,
         k=args.cluster_k,
         iterations=args.cluster_iterations,

@@ -1,4 +1,4 @@
-use _pqk::{PqKMeans, ProductQuantizer};
+use _clostera::{PqKMeans, ProductQuantizer};
 use ndarray::Array2;
 use rand::{SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;

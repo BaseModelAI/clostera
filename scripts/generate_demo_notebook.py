@@ -55,15 +55,15 @@ def build_notebook() -> dict:
 
     cells = [
         markdown_cell(
-            """# pqk Tutorial
+            """# clostera Tutorial
 
-This notebook is a **hands-on tutorial** for using `pqk`, the Rust implementation of PQk-means. It focuses on the public API and the workflows you are most likely to use in practice:
+This notebook is a **hands-on tutorial** for using `clostera`, the Rust implementation of PQk-means. It focuses on the public API and the workflows you are most likely to use in practice:
 
 1. Use the high-level `Clusterer` API
 2. Cluster with a known number of clusters (`K`)
 3. Reuse a fitted model with `transform(...)`
 4. Switch to `fastest=True` when throughput matters more than OPQ quality
-5. Let `pqk` choose the number of clusters automatically with `k=None`
+5. Let `clostera` choose the number of clusters automatically with `k=None`
 6. Stream directly from parquet
 7. Bound RAM with `numpy.memmap` and `max_ram_bytes`
 8. Drop into the advanced encoder/clusterer API when you need it
@@ -74,8 +74,8 @@ The README carries the benchmark story. This notebook is about **how to use the 
         ),
         image_cell(
             assets_dir,
-            "pq_hyperhero.png",
-            "pqk benchmark hero",
+            "clostera_hero.png",
+            "clostera benchmark hero",
             lead="A quick visual summary of the project before diving into the API.",
         ),
         code_cell(
@@ -91,7 +91,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sklearn.metrics import adjusted_rand_score
 
-import pqk
+import clostera
 
 
 ROOT = Path.cwd()
@@ -146,7 +146,7 @@ For most users, this is the right entry point. `Clusterer` hides the encoder/clu
 """
         ),
         code_cell(
-            """clusterer = pqk.Clusterer(k=6)  # k = number of clusters
+            """clusterer = clostera.Clusterer(k=6)  # k = number of clusters
 labels = clusterer.fit_transform(vectors)
 ari = adjusted_rand_score(truth, labels)
 
@@ -189,7 +189,7 @@ plt.show()
 """
         ),
         code_cell(
-            """fast_clusterer = pqk.Clusterer(k=6, fastest=True)  # k = number of clusters
+            """fast_clusterer = clostera.Clusterer(k=6, fastest=True)  # k = number of clusters
 fast_labels = fast_clusterer.fit_transform(vectors)
 
 print("fastest encoder type:", type(fast_clusterer.encoder_).__name__)
@@ -197,13 +197,13 @@ print("fastest ARI:", round(adjusted_rand_score(truth, fast_labels), 4))
 """
         ),
         markdown_cell(
-            """## 5. Let `pqk` choose the number of clusters automatically with `k=None`
+            """## 5. Let `clostera` choose the number of clusters automatically with `k=None`
 
 If you do **not** know the cluster count in advance, pass `k=None`. Here `K` means the number of clusters. The candidate analysis runs in Rust and reuses the same encoded representation rather than re-encoding for every candidate `K`.
 """
         ),
         code_cell(
-            """auto_clusterer = pqk.Clusterer(k=None)  # choose the number of clusters automatically
+            """auto_clusterer = clostera.Clusterer(k=None)  # choose the number of clusters automatically
 auto_labels = auto_clusterer.fit_transform(vectors)
 auto_report = auto_clusterer.k_selection_
 
@@ -230,7 +230,7 @@ auto_df
         markdown_cell(
             """## 6. Stream directly from parquet
 
-The common API accepts parquet files directly. If the file contains numeric scalar columns, `pqk` will stack them into a dense matrix automatically.
+The common API accepts parquet files directly. If the file contains numeric scalar columns, `clostera` will stack them into a dense matrix automatically.
 """
         ),
         code_cell(
@@ -241,7 +241,7 @@ The common API accepts parquet files directly. If the file contains numeric scal
     table = pa.table({f"f{i}": pa.array(vectors[:, i]) for i in range(vectors.shape[1])})
     pq.write_table(table, parquet_path)
 
-    parquet_clusterer = pqk.Clusterer(k=6)
+    parquet_clusterer = clostera.Clusterer(k=6)
     parquet_labels = parquet_clusterer.fit_transform(
         parquet_path,
         batch_size=512,
@@ -254,7 +254,7 @@ The common API accepts parquet files directly. If the file contains numeric scal
         markdown_cell(
             """## 7. Keep RAM bounded with `numpy.memmap` and `max_ram_bytes`
 
-For large raw-vector datasets, the intended out-of-core inputs are parquet files and `numpy.memmap` arrays. `pqk` can keep its own working set bounded while streaming raw vectors and spilling PQ codes to disk when needed.
+For large raw-vector datasets, the intended out-of-core inputs are parquet files and `numpy.memmap` arrays. `clostera` can keep its own working set bounded while streaming raw vectors and spilling PQ codes to disk when needed.
 """
         ),
         code_cell(
@@ -269,7 +269,7 @@ For large raw-vector datasets, the intended out-of-core inputs are parquet files
 
     memmap_vectors = np.memmap(memmap_path, mode="r", dtype=np.float32, shape=vectors.shape)
 
-    bounded_clusterer = pqk.Clusterer(k=6)
+    bounded_clusterer = clostera.Clusterer(k=6)
     bounded_labels = bounded_clusterer.fit_transform(memmap_vectors, max_ram_bytes=768 * 1024)
 
     print("bounded encoder:", type(bounded_clusterer.encoder_).__name__)
@@ -283,14 +283,14 @@ Most users can stop at `Clusterer`. The explicit encoder/clusterer split is stil
 """
         ),
         code_cell(
-            """plain_encoder = pqk.PQEncoder()
+            """plain_encoder = clostera.PQEncoder()
 plain_codes = plain_encoder.fit_transform(vectors)
-plain_clusterer = pqk.PQKMeans(encoder=plain_encoder, k=6)
+plain_clusterer = clostera.PQKMeans(encoder=plain_encoder, k=6)
 plain_labels = plain_clusterer.fit_transform(plain_codes)
 
-opq_encoder = pqk.OPQEncoder()
+opq_encoder = clostera.OPQEncoder()
 opq_codes = opq_encoder.fit_transform(vectors)
-opq_clusterer = pqk.OPQMeans(encoder=opq_encoder, k=6)
+opq_clusterer = clostera.OPQMeans(encoder=opq_encoder, k=6)
 opq_labels = opq_clusterer.fit_transform(opq_codes)
 
 mixed_rng = np.random.default_rng(9)
@@ -298,11 +298,11 @@ base = mixed_rng.normal(size=(4096, 64)).astype(np.float32)
 rotation = np.linalg.qr(mixed_rng.normal(size=(64, 64)))[0].astype(np.float32)
 mixed_vectors = np.ascontiguousarray(base @ rotation, dtype=np.float32)
 
-recon_plain = pqk.PQEncoder()
+recon_plain = clostera.PQEncoder()
 recon_plain_codes = recon_plain.fit_transform(mixed_vectors)
 plain_mse = np.mean((recon_plain.inverse_transform(recon_plain_codes) - mixed_vectors) ** 2)
 
-recon_opq = pqk.OPQEncoder()
+recon_opq = clostera.OPQEncoder()
 recon_opq_codes = recon_opq.fit_transform(mixed_vectors)
 opq_mse = np.mean((recon_opq.inverse_transform(recon_opq_codes) - mixed_vectors) ** 2)
 
@@ -343,7 +343,7 @@ print("pickle round-trip preserves predictions:", np.array_equal(labels, restore
 - Use **`Clusterer`** first unless you have a concrete reason to split the encoder from the clusterer.
 - Use **`fastest=True`** when end-to-end throughput matters more than OPQ reconstruction quality.
 - Use the default **OPQ-backed path** when reconstruction fidelity matters more and the data is correlated across dimensions.
-- Use **`k=None`** when you do not know the cluster count in advance and want `pqk` to pick the number of clusters (`K`) from a candidate set in Rust.
+- Use **`k=None`** when you do not know the cluster count in advance and want `clostera` to pick the number of clusters (`K`) from a candidate set in Rust.
 - Use **parquet** or **`numpy.memmap`** inputs together with `max_ram_bytes` when the original float vectors are too large to hold comfortably in RAM.
 - Use **precomputed PQ codes** if you want to cluster repeatedly with the same encoding but different downstream settings.
 """
@@ -354,7 +354,7 @@ print("pickle round-trip preserves predictions:", np.array_equal(labels, restore
 The README contains the full benchmark story, published plots, and reproduction commands. After working through this notebook, the next useful references are:
 
 - `README.md` for performance results and packaging details
-- `python/pqk/api.py` for the public Python API and the advanced low-level entry points
+- `python/clostera/api.py` for the public Python API and the advanced low-level entry points
 - `tests/` for small deterministic usage examples
 """
         ),
@@ -379,7 +379,7 @@ The README contains the full benchmark story, published plots, and reproduction 
 
 
 def main() -> None:
-    output_path = Path(__file__).resolve().parents[1] / "notebooks" / "pqk_showcase.ipynb"
+    output_path = Path(__file__).resolve().parents[1] / "notebooks" / "clostera_showcase.ipynb"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(build_notebook(), indent=2) + "\n")
     print(output_path)
