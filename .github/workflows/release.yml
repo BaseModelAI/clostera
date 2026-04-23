@@ -36,7 +36,7 @@ jobs:
         with:
           maturin-version: v1.13.1
           target: ${{ matrix.target }}
-          manylinux: "2014"
+          manylinux: "2_28"
           args: --release --locked --compatibility pypi --out dist --no-default-features --features python,openblas-static -i python${{ matrix.python-version }}
 
       - name: Upload wheel artifact

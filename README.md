@@ -134,7 +134,7 @@ On the committed deterministic benchmark sweep, the default `centroid_silhouette
 - The default path keeps OPQ on and favors quality.
 - The advanced split into `PQEncoder` / `PQKMeans` and `OPQEncoder` / `OPQMeans` is still there when you need it.
 - The hot paths use full-core Rust + Rayon, BLAS/LAPACK-backed dense math, x86 SIMD, and Apple Silicon NEON kernels.
-- Wheels are built for manylinux `x86_64` and `aarch64`, plus macOS `x86_64` and `arm64`.
+- Wheels are built for `manylinux_2_28` `x86_64` and `aarch64`, plus macOS `x86_64` and `arm64`.
 - Deterministic seeds, deterministic synthetic datasets, and committed benchmark artifacts make the claims inspectable.
 
 <p align="center">
@@ -154,7 +154,7 @@ The original project matters because it proved the idea. `clostera` exists becau
 | Choosing `K` (number of clusters) | User supplies `K` | User supplies `K` or lets Rust-side auto-selection choose it with `k=None` |
 | CPU path | OpenMP-era reference implementation | Rayon-parallel hot paths, BLAS/LAPACK-backed math, x86 SIMD, Apple Silicon NEON |
 | Python workflows | NumPy-centric | NumPy arrays, parquet streaming, memmapped code output, RAM-bounded out-of-core workflows, deterministic synthetic datasets |
-| Packaging | Source build expectations | manylinux `x86_64` and `aarch64`, macOS `x86_64` and `arm64`, CPython `3.10` through `3.13` |
+| Packaging | Source build expectations | `manylinux_2_28` `x86_64` and `aarch64`, macOS `x86_64` and `arm64`, CPython `3.10` through `3.13` |
 | Benchmarking | Research notebooks and limited comparison artifacts | Deterministic benchmark suite with throughput and clustering-quality metrics, plots, and a showcase notebook |
 
 ## 📊 The Benchmarks of Truth
@@ -272,7 +272,7 @@ Modern ARM machines are not a side quest. `clostera` treats them like real produ
 - `aarch64` uses native NEON distance kernels for the common PQ subvector sizes `4`, `8`, `16`, `32`, and `64`.
 - The PQ assignment path is no longer “build a buffer and scan it later”. It now uses a fused lookup-accumulate-and-select kernel plus SIMD-backed `argmin`, which matters on Apple Silicon because clustering on PQ codes is often dominated by assignment rather than raw distance evaluation.
 - The release workflow builds `macOS arm64` wheels alongside `x86_64` wheels.
-- The same wheel matrix also covers manylinux `x86_64` and `aarch64`.
+- The same wheel matrix also covers `manylinux_2_28` `x86_64` and `aarch64`.
 - The release configuration uses `openblas-static` so published wheels are as self-contained as practical.
 
 If you are running on Apple Silicon, this is not a Rosetta fallback story. There is architecture-specific code in the hot path and packaging support in the release pipeline.
@@ -677,7 +677,7 @@ python scripts/render_benchmark_assets.py \
 
 The repository already includes publication artifacts for:
 
-- manylinux wheels for `x86_64` and `aarch64`
+- `manylinux_2_28` wheels for `x86_64` and `aarch64`
 - macOS wheels for `x86_64` and `arm64`
 - CPython `3.10` through `3.13`
 - source distributions
