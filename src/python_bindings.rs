@@ -6,10 +6,16 @@ use pyo3::types::PyDict;
 
 use crate::autok::{AutoKMethod, analyze_k_candidates as analyze_k_candidates_impl};
 use crate::error::ClosteraError;
+use crate::simd::simd_runtime_label;
 use crate::{InitMethod, PqKMeans, ProductQuantizer};
 
 fn to_py_err(error: ClosteraError) -> PyErr {
     PyValueError::new_err(error.to_string())
+}
+
+#[pyfunction]
+fn simd_runtime() -> &'static str {
+    simd_runtime_label()
 }
 
 #[pyclass(module = "clostera._clostera", name = "_RustProductQuantizer")]
@@ -450,5 +456,6 @@ impl PyPqKMeans {
 fn _clostera(_py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProductQuantizer>()?;
     module.add_class::<PyPqKMeans>()?;
+    module.add_function(wrap_pyfunction!(simd_runtime, module)?)?;
     Ok(())
 }

@@ -630,6 +630,7 @@ When `k=None`, fitting also populates:
 | Environment variable | Meaning |
 | --- | --- |
 | `CLOSTERA_ROTATION_BATCH_MIB` | Override the default OPQ rotation batch target in MiB for benchmarking or machine-specific tuning. |
+| `CLOSTERA_SIMD` | Force SIMD dispatch for Rust kernels. Supported values are `auto`, `scalar`, `avx2`, `avx512`, and `neon`; unsupported forced modes safely fall back to the best available lower mode. |
 
 ## Reproducing the benchmark artifacts
 

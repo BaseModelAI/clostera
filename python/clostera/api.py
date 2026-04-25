@@ -46,10 +46,14 @@ def _load_dev_extension() -> None:
 
 
 try:
-    from ._clostera import _RustPQKMeans, _RustProductQuantizer
+    from ._clostera import _RustPQKMeans, _RustProductQuantizer, simd_runtime as _simd_runtime
 except ModuleNotFoundError:  # pragma: no cover - exercised in editable/dev installs
     _load_dev_extension()
-    from ._clostera import _RustPQKMeans, _RustProductQuantizer
+    from ._clostera import _RustPQKMeans, _RustProductQuantizer, simd_runtime as _simd_runtime
+
+
+def simd_runtime() -> str:
+    return str(_simd_runtime())
 
 
 def _temporary_codes_path() -> Path:

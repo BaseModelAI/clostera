@@ -1,6 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::sync::OnceLock;
+use std::{env, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug)]
 pub enum DistanceKernel {
@@ -10,13 +10,72 @@ pub enum DistanceKernel {
     Simd16,
     Simd32,
     Simd64,
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx512_16,
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx512_32,
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx512_64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SimdPreference {
+    Auto,
+    Scalar,
+    Avx2,
+    Avx512,
+    Neon,
+}
+
+impl SimdPreference {
+    fn from_env() -> Self {
+        match env::var("CLOSTERA_SIMD")
+            .unwrap_or_else(|_| "auto".to_owned())
+            .to_ascii_lowercase()
+            .replace('-', "")
+            .replace('_', "")
+            .as_str()
+        {
+            "scalar" | "none" | "off" => Self::Scalar,
+            "avx2" => Self::Avx2,
+            "avx512" => Self::Avx512,
+            "neon" => Self::Neon,
+            _ => Self::Auto,
+        }
+    }
+}
+
+fn simd_preference() -> SimdPreference {
+    static PREFERENCE: OnceLock<SimdPreference> = OnceLock::new();
+    *PREFERENCE.get_or_init(SimdPreference::from_env)
 }
 
 impl DistanceKernel {
     pub fn for_subdim(subdim: usize) -> Self {
+        if simd_preference() == SimdPreference::Scalar {
+            return Self::Scalar;
+        }
+
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            let preference = simd_preference();
+            if matches!(preference, SimdPreference::Auto | SimdPreference::Avx512)
+                && std::arch::is_x86_feature_detected!("avx512f")
+            {
+                return match subdim {
+                    16 => Self::Avx512_16,
+                    32 => Self::Avx512_32,
+                    64 => Self::Avx512_64,
+                    8 if std::arch::is_x86_feature_detected!("avx2") => Self::Simd8,
+                    4 if std::arch::is_x86_feature_detected!("sse") => Self::Simd4,
+                    _ => Self::Scalar,
+                };
+            }
+            if matches!(
+                preference,
+                SimdPreference::Auto | SimdPreference::Avx2 | SimdPreference::Avx512
+            ) && std::arch::is_x86_feature_detected!("avx2")
+            {
                 return match subdim {
                     8 => Self::Simd8,
                     16 => Self::Simd16,
@@ -38,13 +97,20 @@ impl DistanceKernel {
 
         #[cfg(target_arch = "aarch64")]
         {
-            match subdim {
-                4 => Self::Simd4,
-                8 => Self::Simd8,
-                16 => Self::Simd16,
-                32 => Self::Simd32,
-                64 => Self::Simd64,
-                _ => Self::Scalar,
+            if matches!(
+                simd_preference(),
+                SimdPreference::Auto | SimdPreference::Neon
+            ) {
+                match subdim {
+                    4 => Self::Simd4,
+                    8 => Self::Simd8,
+                    16 => Self::Simd16,
+                    32 => Self::Simd32,
+                    64 => Self::Simd64,
+                    _ => Self::Scalar,
+                }
+            } else {
+                Self::Scalar
             }
         }
 
@@ -61,6 +127,12 @@ impl DistanceKernel {
             Self::Simd16 => simd16_distance(left, right),
             Self::Simd32 => simd32_distance(left, right),
             Self::Simd64 => simd64_distance(left, right),
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            Self::Avx512_16 => unsafe { simd16_distance_avx512_impl(left, right) },
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            Self::Avx512_32 => unsafe { simd32_distance_avx512_impl(left, right) },
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            Self::Avx512_64 => unsafe { simd64_distance_avx512_impl(left, right) },
         }
     }
 }
@@ -71,6 +143,8 @@ enum SliceKernel {
     Scalar,
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Avx2,
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx512,
     #[cfg(target_arch = "aarch64")]
     Neon,
 }
@@ -78,21 +152,52 @@ enum SliceKernel {
 fn selected_slice_kernel() -> SliceKernel {
     static KERNEL: OnceLock<SliceKernel> = OnceLock::new();
     *KERNEL.get_or_init(|| {
+        let preference = simd_preference();
+        if preference == SimdPreference::Scalar {
+            return SliceKernel::Scalar;
+        }
+
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if matches!(preference, SimdPreference::Auto | SimdPreference::Avx512)
+                && std::arch::is_x86_feature_detected!("avx512f")
+            {
+                return SliceKernel::Avx512;
+            }
+            if matches!(
+                preference,
+                SimdPreference::Auto | SimdPreference::Avx2 | SimdPreference::Avx512
+            ) && std::arch::is_x86_feature_detected!("avx2")
+            {
                 return SliceKernel::Avx2;
             }
         }
         #[cfg(target_arch = "aarch64")]
         {
-            SliceKernel::Neon
+            if matches!(preference, SimdPreference::Auto | SimdPreference::Neon) {
+                SliceKernel::Neon
+            } else {
+                SliceKernel::Scalar
+            }
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
             SliceKernel::Scalar
         }
     })
+}
+
+#[cfg_attr(not(feature = "python"), allow(dead_code))]
+pub(crate) fn simd_runtime_label() -> &'static str {
+    match selected_slice_kernel() {
+        SliceKernel::Scalar => "scalar",
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx2 => "avx2",
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => "avx512",
+        #[cfg(target_arch = "aarch64")]
+        SliceKernel::Neon => "neon",
+    }
 }
 
 #[inline]
@@ -102,6 +207,8 @@ pub fn scaled_add_assign(dst: &mut [f32], src: &[f32], scale: f32) {
         SliceKernel::Scalar => scaled_add_assign_scalar(dst, src, scale),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         SliceKernel::Avx2 => unsafe { scaled_add_assign_avx2(dst, src, scale) },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe { scaled_add_assign_avx512(dst, src, scale) },
         #[cfg(target_arch = "aarch64")]
         SliceKernel::Neon => unsafe { scaled_add_assign_neon(dst, src, scale) },
     }
@@ -113,6 +220,8 @@ pub fn argmin_f32(values: &[f32]) -> (usize, f32) {
         SliceKernel::Scalar => argmin_scalar(values),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         SliceKernel::Avx2 => unsafe { argmin_avx2(values) },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe { argmin_avx512(values) },
         #[cfg(target_arch = "aarch64")]
         SliceKernel::Neon => unsafe { argmin_neon(values) },
     }
@@ -130,6 +239,10 @@ pub fn select_lookup_min(
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         SliceKernel::Avx2 => unsafe {
             select_lookup_min_avx2(code_row, lookup_tables, codebook_size, k)
+        },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe {
+            select_lookup_min_avx512(code_row, lookup_tables, codebook_size, k)
         },
         #[cfg(target_arch = "aarch64")]
         SliceKernel::Neon => unsafe {
@@ -386,6 +499,70 @@ unsafe fn reduce_sum_256(vector: std::arch::x86_64::__m256) -> f32 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn simd16_distance_avx512_impl(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    reduce_sum_512(diff_square_512(
+        _mm512_loadu_ps(left.as_ptr()),
+        _mm512_loadu_ps(right.as_ptr()),
+    ))
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn simd32_distance_avx512_impl(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    let mut acc = _mm512_setzero_ps();
+    for offset in [0usize, 16] {
+        acc = _mm512_add_ps(
+            acc,
+            diff_square_512(
+                _mm512_loadu_ps(left.as_ptr().add(offset)),
+                _mm512_loadu_ps(right.as_ptr().add(offset)),
+            ),
+        );
+    }
+    reduce_sum_512(acc)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn simd64_distance_avx512_impl(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    let mut acc = _mm512_setzero_ps();
+    for offset in [0usize, 16, 32, 48] {
+        acc = _mm512_add_ps(
+            acc,
+            diff_square_512(
+                _mm512_loadu_ps(left.as_ptr().add(offset)),
+                _mm512_loadu_ps(right.as_ptr().add(offset)),
+            ),
+        );
+    }
+    reduce_sum_512(acc)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn diff_square_512(
+    left: std::arch::x86_64::__m512,
+    right: std::arch::x86_64::__m512,
+) -> std::arch::x86_64::__m512 {
+    use std::arch::x86_64::*;
+    let diff = _mm512_sub_ps(left, right);
+    _mm512_mul_ps(diff, diff)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn reduce_sum_512(vector: std::arch::x86_64::__m512) -> f32 {
+    use std::arch::x86_64::*;
+    let mut lanes = [0f32; 16];
+    _mm512_storeu_ps(lanes.as_mut_ptr(), vector);
+    lanes.into_iter().sum()
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 unsafe fn scaled_add_assign_avx2(dst: &mut [f32], src: &[f32], scale: f32) {
     use std::arch::x86_64::*;
@@ -398,6 +575,25 @@ unsafe fn scaled_add_assign_avx2(dst: &mut [f32], src: &[f32], scale: f32) {
         let rhs = _mm256_loadu_ps(src.as_ptr().add(offset));
         let scaled = _mm256_mul_ps(rhs, scale_vec);
         _mm256_storeu_ps(dst.as_mut_ptr().add(offset), _mm256_add_ps(lhs, scaled));
+    }
+    for offset in vectorized..dst.len() {
+        *dst.get_unchecked_mut(offset) += *src.get_unchecked(offset) * scale;
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn scaled_add_assign_avx512(dst: &mut [f32], src: &[f32], scale: f32) {
+    use std::arch::x86_64::*;
+
+    let width = 16usize;
+    let scale_vec = _mm512_set1_ps(scale);
+    let vectorized = dst.len() / width * width;
+    for offset in (0..vectorized).step_by(width) {
+        let lhs = _mm512_loadu_ps(dst.as_ptr().add(offset));
+        let rhs = _mm512_loadu_ps(src.as_ptr().add(offset));
+        let scaled = _mm512_mul_ps(rhs, scale_vec);
+        _mm512_storeu_ps(dst.as_mut_ptr().add(offset), _mm512_add_ps(lhs, scaled));
     }
     for offset in vectorized..dst.len() {
         *dst.get_unchecked_mut(offset) += *src.get_unchecked(offset) * scale;
@@ -423,6 +619,37 @@ unsafe fn argmin_avx2(values: &[f32]) -> (usize, f32) {
 
     let mut lanes = [0f32; 8];
     _mm256_storeu_ps(lanes.as_mut_ptr(), min_vec);
+    let mut best_value = lanes.into_iter().fold(f32::INFINITY, f32::min);
+    for &value in &values[vectorized..] {
+        best_value = best_value.min(value);
+    }
+
+    let best_index = values
+        .iter()
+        .position(|&value| value == best_value)
+        .unwrap_or(0);
+    (best_index, best_value)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn argmin_avx512(values: &[f32]) -> (usize, f32) {
+    use std::arch::x86_64::*;
+
+    if values.is_empty() {
+        return (0, f32::INFINITY);
+    }
+
+    let width = 16usize;
+    let vectorized = values.len() / width * width;
+    let mut min_vec = _mm512_set1_ps(f32::INFINITY);
+    for offset in (0..vectorized).step_by(width) {
+        let current = _mm512_loadu_ps(values.as_ptr().add(offset));
+        min_vec = _mm512_min_ps(min_vec, current);
+    }
+
+    let mut lanes = [0f32; 16];
+    _mm512_storeu_ps(lanes.as_mut_ptr(), min_vec);
     let mut best_value = lanes.into_iter().fold(f32::INFINITY, f32::min);
     for &value in &values[vectorized..] {
         best_value = best_value.min(value);
@@ -464,6 +691,58 @@ unsafe fn select_lookup_min_avx2(
         }
         let mut lanes = [0f32; 8];
         _mm256_storeu_ps(lanes.as_mut_ptr(), acc);
+        for (lane, &value) in lanes.iter().enumerate() {
+            if value < best_value {
+                best_value = value;
+                best_index = cluster + lane;
+            }
+        }
+    }
+
+    for cluster in vectorized..k {
+        let mut distance = lookup_tables[(code_row[0] as usize) * k + cluster];
+        for subspace in 1..code_row.len() {
+            let row_offset = (subspace * codebook_size + code_row[subspace] as usize) * k;
+            distance += lookup_tables[row_offset + cluster];
+        }
+        if distance < best_value {
+            best_value = distance;
+            best_index = cluster;
+        }
+    }
+
+    (best_index, best_value)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn select_lookup_min_avx512(
+    code_row: &[u8],
+    lookup_tables: &[f32],
+    codebook_size: usize,
+    k: usize,
+) -> (usize, f32) {
+    use std::arch::x86_64::*;
+
+    if k == 0 {
+        return (0, f32::INFINITY);
+    }
+
+    let width = 16usize;
+    let vectorized = k / width * width;
+    let mut best_index = 0usize;
+    let mut best_value = f32::INFINITY;
+
+    for cluster in (0..vectorized).step_by(width) {
+        let first_offset = (code_row[0] as usize) * k + cluster;
+        let mut acc = _mm512_loadu_ps(lookup_tables.as_ptr().add(first_offset));
+        for subspace in 1..code_row.len() {
+            let row_offset = (subspace * codebook_size + code_row[subspace] as usize) * k + cluster;
+            let values = _mm512_loadu_ps(lookup_tables.as_ptr().add(row_offset));
+            acc = _mm512_add_ps(acc, values);
+        }
+        let mut lanes = [0f32; 16];
+        _mm512_storeu_ps(lanes.as_mut_ptr(), acc);
         for (lane, &value) in lanes.iter().enumerate() {
             if value < best_value {
                 best_value = value;
@@ -774,6 +1053,66 @@ mod tests {
         }
         assert_eq!(
             select_lookup_min(&code_row, &lookup_tables, codebook_size, k),
+            select_lookup_min_scalar(&code_row, &lookup_tables, codebook_size, k)
+        );
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[test]
+    fn avx512_kernels_match_scalar_when_available() {
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+
+        for subdim in [16usize, 32, 64] {
+            let (left, right) = sample_vectors(subdim);
+            let expected = scalar_distance(&left, &right);
+            let actual = unsafe {
+                match subdim {
+                    16 => super::simd16_distance_avx512_impl(&left, &right),
+                    32 => super::simd32_distance_avx512_impl(&left, &right),
+                    64 => super::simd64_distance_avx512_impl(&left, &right),
+                    _ => unreachable!(),
+                }
+            };
+            assert!(
+                (expected - actual).abs() < 1e-4,
+                "subdim={subdim} expected {expected} got {actual}"
+            );
+        }
+
+        let scale = 2.5f32;
+        let mut actual = (0..97)
+            .map(|idx| ((idx * 7 + 3) % 41) as f32 / 9.0)
+            .collect::<Vec<_>>();
+        let src = (0..97)
+            .map(|idx| ((idx * 13 + 11) % 53) as f32 / 17.0)
+            .collect::<Vec<_>>();
+        let mut expected = actual.clone();
+        for (dst_value, src_value) in expected.iter_mut().zip(src.iter()) {
+            *dst_value += *src_value * scale;
+        }
+        unsafe { super::scaled_add_assign_avx512(&mut actual, &src, scale) };
+        assert_slices_close(&actual, &expected, 1.0e-6);
+
+        let values = (0..257)
+            .map(|idx| ((idx * 19 + 17) % 67) as f32 / 13.0 + idx as f32 * 0.0001)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            unsafe { super::argmin_avx512(&values) },
+            argmin_scalar(&values)
+        );
+
+        let num_subquantizers = 5usize;
+        let codebook_size = 8usize;
+        let k = 41usize;
+        let code_row = [3u8, 1, 7, 0, 4];
+        let mut lookup_tables = vec![0.0f32; num_subquantizers * codebook_size * k];
+        for (idx, value) in lookup_tables.iter_mut().enumerate() {
+            *value = ((idx * 23 + 5) % 131) as f32 / 19.0;
+        }
+        assert_eq!(
+            unsafe { super::select_lookup_min_avx512(&code_row, &lookup_tables, codebook_size, k) },
             select_lookup_min_scalar(&code_row, &lookup_tables, codebook_size, k)
         );
     }

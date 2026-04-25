@@ -39,9 +39,9 @@ This note records the second-pass review of `IMPROVEMENTS_*.md` and the web rese
 - Parallelized Auto-K candidate fits.
 - Reworked compressed `PqKMeans` center voting around per-cluster buckets, allowing parallel updates without a huge per-thread `K * M * Ks` count tensor.
 
-## Still Deferred
+## Frontier Lanes
 
-- PQ4/FastScan, 4-bit packed SoA layouts, and AVX-512 kernels need a dedicated design and benchmark pass. Faiss FastScan is built around packed batches and quantized LUTs, not a small drop-in kernel.
-- AVQ/cosine/spherical clustering remains a separate metric/objective change. ScaNN AVQ is directly relevant, but it needs objective tests on cosine-heavy datasets before becoming a default.
-- SOAR is an ANN indexing/rescoring strategy, not a direct k-means update rule. It may be useful later for redundant candidate generation, but not as a quick clustering patch.
-- RaBitQ and TurboQuant are promising newer quantization families. They target vector search compression and online/data-oblivious quantization rather than the current PQ-k-means objective, so they should be evaluated as separate encoders or refinement backends.
+- PQ4/FastScan, 4-bit packed SoA layouts, and AVX-512 kernels are not rejected. They are frontier implementation lanes that need their own Rust modules and benchmark gates. Faiss FastScan is built around packed batches and quantized LUTs, so it should be implemented as a deliberate layout and kernel change.
+- AVQ/cosine/spherical clustering is the metric-objective lane. ScaNN AVQ is directly relevant, and the gate is quality on cosine-heavy embedding datasets without making users tune low-level knobs.
+- SOAR is the redundant-shortlist lane. It should be adapted as candidate generation for hybrid exact refinement rather than copied as an ANN index.
+- RaBitQ and TurboQuant are new encoder-family lanes. They should be evaluated as Rust quantizer backends behind auto-mode once their distance estimators pass correctness and speed tests.

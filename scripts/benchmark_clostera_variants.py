@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import site
 import sys
 import tempfile
@@ -48,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pq-iterations", type=int, default=8)
     parser.add_argument("--cluster-iterations", type=int, default=20)
     parser.add_argument("--opq-iterations", type=int, default=3)
+    parser.add_argument("--simd-mode", choices=["auto", "scalar", "avx2", "avx512", "neon"], default="auto")
     parser.add_argument("--vector-column", type=str, default="vector")
     parser.add_argument("--label-column", type=str, default="label")
     parser.add_argument("--k", type=int)
@@ -304,11 +306,14 @@ def run_with_warmup(runner: Callable[[], dict[str, Any]], *, warmup_runs: int, t
 
 def main() -> None:
     args = parse_args()
+    os.environ["CLOSTERA_SIMD"] = args.simd_mode
     threads = set_thread_environment(args.threads)
     variants = [value.strip() for value in args.variants.split(",") if value.strip()]
     results: dict[str, Any] = {
         "benchmark": "clostera-variants",
         "threads": threads,
+        "simd_mode": args.simd_mode,
+        "simd_runtime": clostera.simd_runtime(),
         "versions": library_versions(),
         "datasets": {},
     }
@@ -359,6 +364,8 @@ def main() -> None:
                     warmup_runs=args.warmup_runs,
                     timed_runs=args.timed_runs,
                 )
+                dataset_results["variants"][f"{variant}:k={current_k}"]["simd_mode"] = args.simd_mode
+                dataset_results["variants"][f"{variant}:k={current_k}"]["simd_runtime"] = clostera.simd_runtime()
                 log_event(dataset=dataset_name, variant=variant, k=int(current_k), stage="done")
                 results["datasets"][dataset_name] = dataset_results
                 ensure_parent(args.output_json)
