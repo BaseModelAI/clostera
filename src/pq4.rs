@@ -8,6 +8,8 @@ use crate::error::{Result, invalid_argument};
 use crate::simd::simd_runtime_label;
 
 pub(crate) const PQ4_BLOCK_ROWS: usize = 32;
+const PQ4_TASK_BLOCKS: usize = 8;
+const PQ4_TASK_ROWS: usize = PQ4_BLOCK_ROWS * PQ4_TASK_BLOCKS;
 const PQ4_LUT_SIZE: usize = 16;
 
 #[derive(Clone, Debug)]
@@ -113,27 +115,52 @@ pub(crate) struct QuantizedPq4LookupTables {
 }
 
 impl QuantizedPq4LookupTables {
+    pub(crate) fn new() -> Self {
+        Self {
+            data: Vec::new(),
+            num_subquantizers: 0,
+            k: 0,
+            scale: 1.0,
+            min_value: 0.0,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn from_f32(
         lookup_tables: &[f32],
         num_subquantizers: usize,
         k: usize,
     ) -> Option<Self> {
-        if num_subquantizers
-            .checked_mul(PQ4_LUT_SIZE)?
-            .checked_mul(k)?
-            != lookup_tables.len()
-        {
-            return None;
+        let mut quantized = Self::new();
+        quantized
+            .update_from_f32(lookup_tables, num_subquantizers, k)
+            .then_some(quantized)
+    }
+
+    pub(crate) fn update_from_f32(
+        &mut self,
+        lookup_tables: &[f32],
+        num_subquantizers: usize,
+        k: usize,
+    ) -> bool {
+        let Some(expected_len) = num_subquantizers
+            .checked_mul(PQ4_LUT_SIZE)
+            .and_then(|value| value.checked_mul(k))
+        else {
+            return false;
+        };
+        if expected_len != lookup_tables.len() {
+            return false;
         }
         if num_subquantizers.saturating_mul(u8::MAX as usize) > u16::MAX as usize {
-            return None;
+            return false;
         }
 
         let mut min_value = f32::INFINITY;
         let mut max_value = f32::NEG_INFINITY;
         for &value in lookup_tables {
             if !value.is_finite() {
-                return None;
+                return false;
             }
             min_value = min_value.min(value);
             max_value = max_value.max(value);
@@ -145,7 +172,8 @@ impl QuantizedPq4LookupTables {
         } else {
             1.0
         };
-        let mut data = vec![0u8; k * num_subquantizers * PQ4_LUT_SIZE];
+
+        self.data.resize(expected_len, 0);
         for cluster in 0..k {
             for subspace in 0..num_subquantizers {
                 for code in 0..PQ4_LUT_SIZE {
@@ -155,19 +183,24 @@ impl QuantizedPq4LookupTables {
                     } else {
                         0
                     };
-                    data[(cluster * num_subquantizers + subspace) * PQ4_LUT_SIZE + code] =
+                    self.data[(cluster * num_subquantizers + subspace) * PQ4_LUT_SIZE + code] =
                         quantized;
                 }
             }
         }
 
-        Some(Self {
-            data,
-            num_subquantizers,
-            k,
-            scale,
-            min_value,
-        })
+        self.num_subquantizers = num_subquantizers;
+        self.k = k;
+        self.scale = scale;
+        self.min_value = min_value;
+        true
+    }
+
+    fn is_compatible(&self, num_subquantizers: usize, k: usize) -> bool {
+        if self.num_subquantizers != num_subquantizers || self.k != k {
+            return false;
+        }
+        self.data.len() == k * num_subquantizers * PQ4_LUT_SIZE
     }
 
     #[inline]
@@ -219,68 +252,96 @@ pub(crate) fn pq4_fastscan_enabled() -> bool {
     )
 }
 
+#[cfg(test)]
 pub(crate) fn assign_pq4_lookup(
     packed: &PackedPq4Codes,
     lookup_tables: &[f32],
     k: usize,
 ) -> (Vec<usize>, Vec<f32>) {
     let rows = packed.rows;
-    let num_subquantizers = packed.num_subquantizers;
-    let pair_count = packed.pair_count;
     let mut labels = vec![0usize; rows];
     let mut distances = vec![0.0f32; rows];
-
-    labels
-        .par_chunks_mut(PQ4_BLOCK_ROWS)
-        .zip(distances.par_chunks_mut(PQ4_BLOCK_ROWS))
-        .enumerate()
-        .for_each(|(block, (label_block, distance_block))| {
-            for lane in 0..label_block.len() {
-                let mut best_cluster = 0usize;
-                let mut best_distance = f32::INFINITY;
-                for cluster in 0..k {
-                    let mut distance = 0.0f32;
-                    for pair in 0..pair_count {
-                        let byte = packed.byte(block, pair, lane);
-                        let left_subspace = pair * 2;
-                        let left_code = (byte & 0x0f) as usize;
-                        let left_offset = (left_subspace * 16 + left_code) * k + cluster;
-                        distance += lookup_tables[left_offset];
-
-                        let right_subspace = left_subspace + 1;
-                        if right_subspace < num_subquantizers {
-                            let right_code = (byte >> 4) as usize;
-                            let right_offset = (right_subspace * 16 + right_code) * k + cluster;
-                            distance += lookup_tables[right_offset];
-                        }
-                    }
-                    if distance < best_distance {
-                        best_distance = distance;
-                        best_cluster = cluster;
-                    }
-                }
-                label_block[lane] = best_cluster;
-                distance_block[lane] = best_distance;
-            }
-        });
-
+    assign_pq4_lookup_into(packed, lookup_tables, k, &mut labels, &mut distances);
     (labels, distances)
 }
 
-pub(crate) fn assign_pq4_lookup_quantized(
+pub(crate) fn assign_pq4_lookup_into(
     packed: &PackedPq4Codes,
     lookup_tables: &[f32],
     k: usize,
-) -> Option<(Vec<usize>, Vec<f32>)> {
-    let quantized = QuantizedPq4LookupTables::from_f32(lookup_tables, packed.num_subquantizers, k)?;
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), packed.rows);
+    debug_assert_eq!(distances.len(), packed.rows);
+    let num_subquantizers = packed.num_subquantizers;
+    let pair_count = packed.pair_count;
+
+    labels
+        .par_chunks_mut(PQ4_TASK_ROWS)
+        .zip(distances.par_chunks_mut(PQ4_TASK_ROWS))
+        .enumerate()
+        .for_each(|(task_idx, (label_task, distance_task))| {
+            let first_block = task_idx * PQ4_TASK_BLOCKS;
+            for local_block in 0..label_task.len().div_ceil(PQ4_BLOCK_ROWS) {
+                let block = first_block + local_block;
+                let lane_start = local_block * PQ4_BLOCK_ROWS;
+                let lane_stop = (lane_start + PQ4_BLOCK_ROWS).min(label_task.len());
+                let label_block = &mut label_task[lane_start..lane_stop];
+                let distance_block = &mut distance_task[lane_start..lane_stop];
+                for lane in 0..label_block.len() {
+                    let mut best_cluster = 0usize;
+                    let mut best_distance = f32::INFINITY;
+                    for cluster in 0..k {
+                        let mut distance = 0.0f32;
+                        for pair in 0..pair_count {
+                            let byte = packed.byte(block, pair, lane);
+                            let left_subspace = pair * 2;
+                            let left_code = (byte & 0x0f) as usize;
+                            let left_offset = (left_subspace * 16 + left_code) * k + cluster;
+                            distance += lookup_tables[left_offset];
+
+                            let right_subspace = left_subspace + 1;
+                            if right_subspace < num_subquantizers {
+                                let right_code = (byte >> 4) as usize;
+                                let right_offset = (right_subspace * 16 + right_code) * k + cluster;
+                                distance += lookup_tables[right_offset];
+                            }
+                        }
+                        if distance < best_distance {
+                            best_distance = distance;
+                            best_cluster = cluster;
+                        }
+                    }
+                    label_block[lane] = best_cluster;
+                    distance_block[lane] = best_distance;
+                }
+            }
+        });
+}
+
+pub(crate) fn assign_pq4_lookup_quantized_reusing_into(
+    packed: &PackedPq4Codes,
+    lookup_tables: &[f32],
+    k: usize,
+    quantized: &mut QuantizedPq4LookupTables,
+    labels: &mut [usize],
+    distances: &mut [f32],
+) -> Option<()> {
+    quantized
+        .update_from_f32(lookup_tables, packed.num_subquantizers, k)
+        .then_some(())?;
     let scan_cluster = selected_pq4_scan_cluster();
-    Some(assign_pq4_lookup_quantized_with_scan(
+    assign_pq4_lookup_quantized_with_scan(
         packed,
-        &quantized,
+        quantized,
         lookup_tables,
         k,
         scan_cluster,
-    ))
+        labels,
+        distances,
+    );
+    Some(())
 }
 
 pub(crate) type Pq4ScanClusterFn =
@@ -308,47 +369,81 @@ pub(crate) fn selected_pq4_scan_cluster() -> Pq4ScanClusterFn {
     pq4_scan_cluster_scalar
 }
 
-fn assign_pq4_lookup_quantized_with_scan(
+#[cfg(test)]
+fn assign_pq4_lookup_quantized_with_scan_alloc(
     packed: &PackedPq4Codes,
     quantized: &QuantizedPq4LookupTables,
     lookup_tables: &[f32],
     k: usize,
     scan_cluster: Pq4ScanClusterFn,
 ) -> (Vec<usize>, Vec<f32>) {
-    debug_assert_eq!(quantized.k, k);
     let rows = packed.rows;
     let mut labels = vec![0usize; rows];
     let mut distances = vec![0.0f32; rows];
+    assign_pq4_lookup_quantized_with_scan(
+        packed,
+        quantized,
+        lookup_tables,
+        k,
+        scan_cluster,
+        &mut labels,
+        &mut distances,
+    );
+    (labels, distances)
+}
+
+fn assign_pq4_lookup_quantized_with_scan(
+    packed: &PackedPq4Codes,
+    quantized: &QuantizedPq4LookupTables,
+    lookup_tables: &[f32],
+    k: usize,
+    scan_cluster: Pq4ScanClusterFn,
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(quantized.k, k);
+    debug_assert!(quantized.is_compatible(packed.num_subquantizers, k));
+    debug_assert_eq!(labels.len(), packed.rows);
+    debug_assert_eq!(distances.len(), packed.rows);
 
     labels
-        .par_chunks_mut(PQ4_BLOCK_ROWS)
-        .zip(distances.par_chunks_mut(PQ4_BLOCK_ROWS))
+        .par_chunks_mut(PQ4_TASK_ROWS)
+        .zip(distances.par_chunks_mut(PQ4_TASK_ROWS))
         .enumerate()
-        .for_each(|(block, (label_block, distance_block))| {
+        .for_each(|(task_idx, (label_task, distance_task))| {
             let mut best_scores = [u16::MAX; PQ4_BLOCK_ROWS];
             let mut best_labels = [0usize; PQ4_BLOCK_ROWS];
             let mut scores = [0u16; PQ4_BLOCK_ROWS];
-            for cluster in 0..k {
-                unsafe {
-                    scan_cluster(packed, quantized, block, cluster, &mut scores);
-                }
-                for lane in 0..label_block.len() {
-                    if scores[lane] < best_scores[lane] {
-                        best_scores[lane] = scores[lane];
-                        best_labels[lane] = cluster;
+            let first_block = task_idx * PQ4_TASK_BLOCKS;
+            for local_block in 0..label_task.len().div_ceil(PQ4_BLOCK_ROWS) {
+                let block = first_block + local_block;
+                let lane_start = local_block * PQ4_BLOCK_ROWS;
+                let lane_stop = (lane_start + PQ4_BLOCK_ROWS).min(label_task.len());
+                let label_block = &mut label_task[lane_start..lane_stop];
+                let distance_block = &mut distance_task[lane_start..lane_stop];
+                best_scores[..label_block.len()].fill(u16::MAX);
+                best_labels[..label_block.len()].fill(0);
+
+                for cluster in 0..k {
+                    unsafe {
+                        scan_cluster(packed, quantized, block, cluster, &mut scores);
+                    }
+                    for lane in 0..label_block.len() {
+                        if scores[lane] < best_scores[lane] {
+                            best_scores[lane] = scores[lane];
+                            best_labels[lane] = cluster;
+                        }
                     }
                 }
-            }
-            for lane in 0..label_block.len() {
-                let row = block * PQ4_BLOCK_ROWS + lane;
-                let cluster = best_labels[lane];
-                label_block[lane] = cluster;
-                distance_block[lane] =
-                    exact_lookup_distance(packed, lookup_tables, k, row, cluster);
+                for lane in 0..label_block.len() {
+                    let row = block * PQ4_BLOCK_ROWS + lane;
+                    let cluster = best_labels[lane];
+                    label_block[lane] = cluster;
+                    distance_block[lane] =
+                        exact_lookup_distance(packed, lookup_tables, k, row, cluster);
+                }
             }
         });
-
-    (labels, distances)
 }
 
 #[inline]
@@ -693,7 +788,7 @@ mod tests {
             QuantizedPq4LookupTables::from_f32(&lookup_tables, num_subquantizers, k).unwrap();
 
         assert_eq!(
-            assign_pq4_lookup_quantized_with_scan(
+            assign_pq4_lookup_quantized_with_scan_alloc(
                 &packed,
                 &quantized,
                 &lookup_tables,
@@ -719,7 +814,7 @@ mod tests {
         let packed = PackedPq4Codes::pack(&codes, rows, num_subquantizers).unwrap();
         let quantized =
             QuantizedPq4LookupTables::from_f32(&lookup_tables, num_subquantizers, k).unwrap();
-        let expected = assign_pq4_lookup_quantized_with_scan(
+        let expected = assign_pq4_lookup_quantized_with_scan_alloc(
             &packed,
             &quantized,
             &lookup_tables,
@@ -729,7 +824,7 @@ mod tests {
 
         if std::arch::is_x86_feature_detected!("avx2") {
             assert_eq!(
-                assign_pq4_lookup_quantized_with_scan(
+                assign_pq4_lookup_quantized_with_scan_alloc(
                     &packed,
                     &quantized,
                     &lookup_tables,
@@ -742,7 +837,7 @@ mod tests {
 
         if std::arch::is_x86_feature_detected!("avx512bw") {
             assert_eq!(
-                assign_pq4_lookup_quantized_with_scan(
+                assign_pq4_lookup_quantized_with_scan_alloc(
                     &packed,
                     &quantized,
                     &lookup_tables,

@@ -11,8 +11,8 @@ use rayon::prelude::*;
 use crate::error::{Result, invalid_argument};
 use crate::math::{apply_rotation, argmin_slice};
 use crate::pq4::{
-    PackedPq4Codes, QuantizedPq4LookupTables, assign_pq4_lookup, assign_pq4_lookup_quantized,
-    pq4_fastscan_enabled, selected_pq4_scan_cluster,
+    PackedPq4Codes, QuantizedPq4LookupTables, assign_pq4_lookup_into,
+    assign_pq4_lookup_quantized_reusing_into, pq4_fastscan_enabled, selected_pq4_scan_cluster,
 };
 use crate::simd::{DistanceKernel, add_assign, scaled_add_assign, select_lookup_min};
 
@@ -109,6 +109,40 @@ impl FitProfile {
             self.update_vote_seconds.as_secs_f64(),
             self.update_reseed_seconds.as_secs_f64(),
         );
+    }
+}
+
+#[derive(Debug)]
+struct AssignmentBuffers {
+    labels: Vec<usize>,
+    distances: Vec<f32>,
+    lookup_tables: Vec<f32>,
+    pq4_quantized_lookup_tables: QuantizedPq4LookupTables,
+    label_buckets: LabelBucketBuffers,
+}
+
+impl AssignmentBuffers {
+    fn new(rows: usize) -> Self {
+        Self {
+            labels: vec![0usize; rows],
+            distances: vec![0.0f32; rows],
+            lookup_tables: Vec::new(),
+            pq4_quantized_lookup_tables: QuantizedPq4LookupTables::new(),
+            label_buckets: LabelBucketBuffers::new(),
+        }
+    }
+
+    fn ensure_len(&mut self, rows: usize) {
+        if self.labels.len() != rows {
+            self.labels.resize(rows, 0);
+        }
+        if self.distances.len() != rows {
+            self.distances.resize(rows, 0.0);
+        }
+    }
+
+    fn into_labels(self) -> Vec<usize> {
+        self.labels
     }
 }
 
@@ -300,13 +334,23 @@ impl PqKMeans {
             FitProfile::add_duration(&mut profile.init_seconds, profile_start);
         }
         self.inertia_history.clear();
+        let mut assignment = AssignmentBuffers::new(codes.nrows());
 
         for iteration in 0..self.iterations {
-            let (labels, distances) =
-                self.assign_codes(codes, centers.view(), &mut profile, packed_pq4.as_ref())?;
-            let inertia =
-                distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
-            self.labels = labels;
+            self.assign_codes_into(
+                codes,
+                centers.view(),
+                &mut profile,
+                packed_pq4.as_ref(),
+                &mut assignment,
+            )?;
+            let inertia = assignment
+                .distances
+                .iter()
+                .copied()
+                .map(f64::from)
+                .sum::<f64>()
+                / codes.nrows() as f64;
             self.inertia_history.push(inertia);
 
             if self.verbose {
@@ -318,16 +362,18 @@ impl PqKMeans {
             }
 
             if iteration + 1 != self.iterations {
-                centers = self.update_centers(
+                self.update_centers(
                     codes,
-                    &self.labels,
-                    &distances,
-                    centers.view(),
+                    &assignment.labels,
+                    &assignment.distances,
+                    &mut centers,
+                    &mut assignment.label_buckets,
                     &mut profile,
                 )?;
             }
         }
 
+        self.labels = assignment.labels;
         self.cluster_centers = Some(centers);
         self.dense_cluster_centers = None;
         profile.emit(codes.nrows(), self.k, self.inertia_history.len());
@@ -347,13 +393,22 @@ impl PqKMeans {
         let mut centers_pq = self.decode_center_indices_to_pq(codes_slice, &center_indices)?;
         let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
         self.inertia_history.clear();
+        let mut assignment = AssignmentBuffers::new(codes.nrows());
 
         for iteration in 0..self.iterations {
-            let (labels, distances) =
-                self.assign_adc(codes, centers_pq.view(), packed_pq4.as_ref())?;
-            let inertia =
-                distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
-            self.labels = labels;
+            self.assign_adc_into(
+                codes,
+                centers_pq.view(),
+                packed_pq4.as_ref(),
+                &mut assignment,
+            )?;
+            let inertia = assignment
+                .distances
+                .iter()
+                .copied()
+                .map(f64::from)
+                .sum::<f64>()
+                / codes.nrows() as f64;
             self.inertia_history.push(inertia);
 
             if self.verbose {
@@ -365,16 +420,18 @@ impl PqKMeans {
             }
 
             if iteration + 1 != self.iterations {
-                centers_pq = self.update_dense_centers_from_codes(
+                self.update_dense_centers_from_codes(
                     codes_slice,
                     codes.nrows(),
-                    &self.labels,
-                    &distances,
-                    centers_pq.view(),
+                    &assignment.labels,
+                    &assignment.distances,
+                    &mut centers_pq,
+                    &mut assignment.label_buckets,
                 )?;
             }
         }
 
+        self.labels = assignment.labels;
         self.store_dense_centers_from_pq(centers_pq.view())?;
         Ok(())
     }
@@ -403,18 +460,24 @@ impl PqKMeans {
         let mut centers_raw = self.take_raw_center_rows(vectors, &center_indices)?;
         let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
         self.inertia_history.clear();
+        let mut assignment = AssignmentBuffers::new(codes.nrows());
 
         for iteration in 0..self.iterations {
-            let (labels, distances) = self.assign_hybrid(
+            self.assign_hybrid_into(
                 codes,
                 vectors,
                 centers_raw.view(),
                 refine_exact_top_l,
                 packed_pq4.as_ref(),
+                &mut assignment,
             )?;
-            let inertia =
-                distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
-            self.labels = labels;
+            let inertia = assignment
+                .distances
+                .iter()
+                .copied()
+                .map(f64::from)
+                .sum::<f64>()
+                / codes.nrows() as f64;
             self.inertia_history.push(inertia);
 
             if self.verbose {
@@ -426,15 +489,17 @@ impl PqKMeans {
             }
 
             if iteration + 1 != self.iterations {
-                centers_raw = self.update_dense_centers_from_vectors(
+                self.update_dense_centers_from_vectors(
                     vectors,
-                    &self.labels,
-                    &distances,
-                    centers_raw.view(),
+                    &assignment.labels,
+                    &assignment.distances,
+                    &mut centers_raw,
+                    &mut assignment.label_buckets,
                 )?;
             }
         }
 
+        self.labels = assignment.labels;
         self.store_dense_centers_raw(centers_raw)?;
         Ok(())
     }
@@ -450,9 +515,15 @@ impl PqKMeans {
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
-        let (labels, _) =
-            self.assign_codes(codes, centers.view(), &mut profile, packed_pq4.as_ref())?;
-        Ok(labels)
+        let mut assignment = AssignmentBuffers::new(codes.nrows());
+        self.assign_codes_into(
+            codes,
+            centers.view(),
+            &mut profile,
+            packed_pq4.as_ref(),
+            &mut assignment,
+        )?;
+        Ok(assignment.into_labels())
     }
 
     pub fn predict_adc(&self, codes: ArrayView2<'_, u8>) -> Result<Vec<usize>> {
@@ -466,8 +537,14 @@ impl PqKMeans {
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
-        let (labels, _) = self.assign_adc(codes, centers_pq.view(), packed_pq4.as_ref())?;
-        Ok(labels)
+        let mut assignment = AssignmentBuffers::new(codes.nrows());
+        self.assign_adc_into(
+            codes,
+            centers_pq.view(),
+            packed_pq4.as_ref(),
+            &mut assignment,
+        )?;
+        Ok(assignment.into_labels())
     }
 
     pub fn predict_hybrid(
@@ -491,14 +568,16 @@ impl PqKMeans {
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
-        let (labels, _) = self.assign_hybrid(
+        let mut assignment = AssignmentBuffers::new(codes.nrows());
+        self.assign_hybrid_into(
             codes,
             vectors,
             centers_raw.view(),
             refine_exact_top_l,
             packed_pq4.as_ref(),
+            &mut assignment,
         )?;
-        Ok(labels)
+        Ok(assignment.into_labels())
     }
 
     pub fn set_cluster_centers(&mut self, centers: Array2<u8>) -> Result<()> {
@@ -718,42 +797,68 @@ impl PqKMeans {
             });
     }
 
-    fn assign_codes(
+    fn assign_codes_into(
         &self,
         codes: ArrayView2<'_, u8>,
         centers: ArrayView2<'_, u8>,
         profile: &mut FitProfile,
         packed_pq4: Option<&PackedPq4Codes>,
-    ) -> Result<(Vec<usize>, Vec<f32>)> {
+        assignment: &mut AssignmentBuffers,
+    ) -> Result<()> {
         let code_slice = codes
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let center_slice = centers
             .as_slice()
             .ok_or_else(|| invalid_argument("cluster centers must be C-contiguous"))?;
+        assignment.ensure_len(codes.nrows());
         let assign_start = profile.enabled.then(Instant::now);
         let build_lookup_start = profile.enabled.then(Instant::now);
-        if let Some(lookup_tables) = self.build_lookup_tables(center_slice) {
+        if self.build_lookup_tables_into(center_slice, &mut assignment.lookup_tables) {
             if let Some(start) = build_lookup_start {
                 FitProfile::add_duration(&mut profile.assign_build_lookup_seconds, start);
             }
             let eval_start = profile.enabled.then(Instant::now);
-            let result = if let Some(packed) = packed_pq4 {
+            if let Some(packed) = packed_pq4 {
                 if pq4_fastscan_enabled() {
-                    assign_pq4_lookup_quantized(packed, &lookup_tables, self.k)
-                        .unwrap_or_else(|| assign_pq4_lookup(packed, &lookup_tables, self.k))
+                    if assign_pq4_lookup_quantized_reusing_into(
+                        packed,
+                        &assignment.lookup_tables,
+                        self.k,
+                        &mut assignment.pq4_quantized_lookup_tables,
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    )
+                    .is_none()
+                    {
+                        assign_pq4_lookup_into(
+                            packed,
+                            &assignment.lookup_tables,
+                            self.k,
+                            &mut assignment.labels,
+                            &mut assignment.distances,
+                        );
+                    }
                 } else {
-                    assign_pq4_lookup(packed, &lookup_tables, self.k)
+                    assign_pq4_lookup_into(
+                        packed,
+                        &assignment.lookup_tables,
+                        self.k,
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    );
                 }
             } else {
-                assign_with_lookup(
+                assign_with_lookup_into(
                     code_slice,
-                    &lookup_tables,
+                    &assignment.lookup_tables,
                     codes.nrows(),
                     self.num_subquantizers,
                     self.codebook_size,
                     self.k,
-                )
+                    &mut assignment.labels,
+                    &mut assignment.distances,
+                );
             };
             if let Some(start) = eval_start {
                 FitProfile::add_duration(&mut profile.assign_eval_seconds, start);
@@ -761,13 +866,13 @@ impl PqKMeans {
             if let Some(start) = assign_start {
                 FitProfile::add_duration(&mut profile.assign_total_seconds, start);
             }
-            Ok(result)
+            Ok(())
         } else {
             if let Some(start) = build_lookup_start {
                 FitProfile::add_duration(&mut profile.assign_build_lookup_seconds, start);
             }
             let eval_start = profile.enabled.then(Instant::now);
-            let result = assign_direct(
+            assign_direct_into(
                 code_slice,
                 center_slice,
                 &self.codeword_distances,
@@ -775,6 +880,8 @@ impl PqKMeans {
                 self.num_subquantizers,
                 self.codebook_size,
                 self.k,
+                &mut assignment.labels,
+                &mut assignment.distances,
             );
             if let Some(start) = eval_start {
                 FitProfile::add_duration(&mut profile.assign_eval_seconds, start);
@@ -782,7 +889,7 @@ impl PqKMeans {
             if let Some(start) = assign_start {
                 FitProfile::add_duration(&mut profile.assign_total_seconds, start);
             }
-            Ok(result)
+            Ok(())
         }
     }
 
@@ -796,18 +903,21 @@ impl PqKMeans {
         Ok(Some(packed))
     }
 
-    fn build_lookup_tables(&self, centers: &[u8]) -> Option<Vec<f32>> {
+    fn build_lookup_tables_into(&self, centers: &[u8], lookup_tables: &mut Vec<f32>) -> bool {
         let bytes = self
             .num_subquantizers
-            .checked_mul(self.codebook_size)?
-            .checked_mul(self.k)?
-            .checked_mul(std::mem::size_of::<f32>())?;
+            .checked_mul(self.codebook_size)
+            .and_then(|value| value.checked_mul(self.k))
+            .and_then(|value| value.checked_mul(std::mem::size_of::<f32>()));
+        let Some(bytes) = bytes else {
+            return false;
+        };
         if bytes > self.lookup_table_bytes {
-            return None;
+            return false;
         }
 
         let lookup_rows = self.num_subquantizers * self.codebook_size;
-        let mut lookup_tables = vec![0f32; lookup_rows * self.k];
+        lookup_tables.resize(lookup_rows * self.k, 0.0);
         lookup_tables
             .par_chunks_mut(self.k * LOOKUP_BUILD_ROW_CHUNK)
             .enumerate()
@@ -825,7 +935,7 @@ impl PqKMeans {
                     }
                 }
             });
-        Some(lookup_tables)
+        true
     }
 
     fn update_centers(
@@ -833,16 +943,16 @@ impl PqKMeans {
         codes: ArrayView2<'_, u8>,
         labels: &[usize],
         distances: &[f32],
-        previous_centers: ArrayView2<'_, u8>,
+        centers: &mut Array2<u8>,
+        bucket_scratch: &mut LabelBucketBuffers,
         profile: &mut FitProfile,
-    ) -> Result<Array2<u8>> {
+    ) -> Result<()> {
         let code_slice = codes
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let update_start = profile.enabled.then(Instant::now);
-        let mut centers = previous_centers.to_owned();
         let count_start = profile.enabled.then(Instant::now);
-        let buckets = bucket_rows_by_label(labels, self.k);
+        let buckets = bucket_scratch.build(labels, self.k);
         if let Some(start) = count_start {
             FitProfile::add_duration(&mut profile.update_counts_seconds, start);
         }
@@ -905,7 +1015,7 @@ impl PqKMeans {
             if let Some(start) = update_start {
                 FitProfile::add_duration(&mut profile.update_total_seconds, start);
             }
-            return Ok(centers);
+            return Ok(());
         }
 
         let reseed_start = profile.enabled.then(Instant::now);
@@ -914,9 +1024,8 @@ impl PqKMeans {
         for (cluster, row_idx) in empty_clusters.into_iter().zip(farthest_points.into_iter()) {
             let start = row_idx * self.num_subquantizers;
             let end = start + self.num_subquantizers;
-            centers
-                .row_mut(cluster)
-                .assign(&ArrayView1::from(&code_slice[start..end]));
+            centers_slice[cluster * self.num_subquantizers..(cluster + 1) * self.num_subquantizers]
+                .copy_from_slice(&code_slice[start..end]);
         }
         if let Some(start) = reseed_start {
             FitProfile::add_duration(&mut profile.update_reseed_seconds, start);
@@ -925,7 +1034,7 @@ impl PqKMeans {
             FitProfile::add_duration(&mut profile.update_total_seconds, start);
         }
 
-        Ok(centers)
+        Ok(())
     }
 
     fn early_stopping_reached(&self) -> bool {
@@ -1079,20 +1188,31 @@ impl PqKMeans {
         Ok(encoded)
     }
 
-    fn build_dense_lookup_tables(&self, centers_pq: ArrayView2<'_, f32>) -> Option<Vec<f32>> {
+    fn build_dense_lookup_tables_into(
+        &self,
+        centers_pq: ArrayView2<'_, f32>,
+        lookup_tables: &mut Vec<f32>,
+    ) -> bool {
         let bytes = self
             .num_subquantizers
-            .checked_mul(self.codebook_size)?
-            .checked_mul(self.k)?
-            .checked_mul(std::mem::size_of::<f32>())?;
+            .checked_mul(self.codebook_size)
+            .and_then(|value| value.checked_mul(self.k))
+            .and_then(|value| value.checked_mul(std::mem::size_of::<f32>()));
+        let Some(bytes) = bytes else {
+            return false;
+        };
         if bytes > self.lookup_table_bytes {
-            return None;
+            return false;
         }
 
-        let centers = centers_pq.as_slice()?;
-        let codewords = self.codewords.as_slice()?;
+        let Some(centers) = centers_pq.as_slice() else {
+            return false;
+        };
+        let Some(codewords) = self.codewords.as_slice() else {
+            return false;
+        };
         let lookup_rows = self.num_subquantizers * self.codebook_size;
-        let mut lookup_tables = vec![0f32; lookup_rows * self.k];
+        lookup_tables.resize(lookup_rows * self.k, 0.0);
         let kernel = DistanceKernel::for_subdim(self.subdim);
         lookup_tables
             .par_chunks_mut(self.k * LOOKUP_BUILD_ROW_CHUNK)
@@ -1113,45 +1233,72 @@ impl PqKMeans {
                     }
                 }
             });
-        Some(lookup_tables)
+        true
     }
 
-    fn assign_adc(
+    fn assign_adc_into(
         &self,
         codes: ArrayView2<'_, u8>,
         centers_pq: ArrayView2<'_, f32>,
         packed_pq4: Option<&PackedPq4Codes>,
-    ) -> Result<(Vec<usize>, Vec<f32>)> {
+        assignment: &mut AssignmentBuffers,
+    ) -> Result<()> {
         let code_slice = codes
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let center_slice = centers_pq
             .as_slice()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
-        if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq) {
+        assignment.ensure_len(codes.nrows());
+        if self.build_dense_lookup_tables_into(centers_pq, &mut assignment.lookup_tables) {
             if let Some(packed) = packed_pq4 {
                 if pq4_fastscan_enabled() {
-                    Ok(assign_pq4_lookup_quantized(packed, &lookup_tables, self.k)
-                        .unwrap_or_else(|| assign_pq4_lookup(packed, &lookup_tables, self.k)))
+                    if assign_pq4_lookup_quantized_reusing_into(
+                        packed,
+                        &assignment.lookup_tables,
+                        self.k,
+                        &mut assignment.pq4_quantized_lookup_tables,
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    )
+                    .is_none()
+                    {
+                        assign_pq4_lookup_into(
+                            packed,
+                            &assignment.lookup_tables,
+                            self.k,
+                            &mut assignment.labels,
+                            &mut assignment.distances,
+                        );
+                    }
                 } else {
-                    Ok(assign_pq4_lookup(packed, &lookup_tables, self.k))
+                    assign_pq4_lookup_into(
+                        packed,
+                        &assignment.lookup_tables,
+                        self.k,
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    );
                 }
             } else {
-                Ok(assign_with_lookup(
+                assign_with_lookup_into(
                     code_slice,
-                    &lookup_tables,
+                    &assignment.lookup_tables,
                     codes.nrows(),
                     self.num_subquantizers,
                     self.codebook_size,
                     self.k,
-                ))
+                    &mut assignment.labels,
+                    &mut assignment.distances,
+                );
             }
+            Ok(())
         } else {
             let codewords = self
                 .codewords
                 .as_slice()
                 .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
-            Ok(assign_adc_direct(
+            assign_adc_direct_into(
                 code_slice,
                 center_slice,
                 codewords,
@@ -1160,18 +1307,22 @@ impl PqKMeans {
                 self.codebook_size,
                 self.subdim,
                 self.k,
-            ))
+                &mut assignment.labels,
+                &mut assignment.distances,
+            );
+            Ok(())
         }
     }
 
-    fn assign_hybrid(
+    fn assign_hybrid_into(
         &self,
         codes: ArrayView2<'_, u8>,
         vectors: ArrayView2<'_, f32>,
         centers_raw: ArrayView2<'_, f32>,
         refine_exact_top_l: usize,
         packed_pq4: Option<&PackedPq4Codes>,
-    ) -> Result<(Vec<usize>, Vec<f32>)> {
+        assignment: &mut AssignmentBuffers,
+    ) -> Result<()> {
         let code_slice = codes
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
@@ -1181,75 +1332,91 @@ impl PqKMeans {
         let centers_raw_slice = centers_raw
             .as_slice()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        assignment.ensure_len(codes.nrows());
         let top_l = refine_exact_top_l.min(self.k);
         if top_l >= self.k {
-            return Ok(assign_exact_dense(
+            assign_exact_dense_into(
                 vector_slice,
                 centers_raw_slice,
                 vectors.nrows(),
                 self.dim,
                 self.k,
-            ));
+                &mut assignment.labels,
+                &mut assignment.distances,
+            );
+            return Ok(());
         }
 
         let centers_pq = self.centers_to_pq_space(centers_raw)?;
-        if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq.view()) {
+        if self.build_dense_lookup_tables_into(centers_pq.view(), &mut assignment.lookup_tables) {
             if let Some(packed) = packed_pq4 {
                 if pq4_fastscan_enabled() {
-                    if let Some(quantized) = QuantizedPq4LookupTables::from_f32(
-                        &lookup_tables,
+                    if assignment.pq4_quantized_lookup_tables.update_from_f32(
+                        &assignment.lookup_tables,
                         self.num_subquantizers,
                         self.k,
                     ) {
-                        Ok(assign_hybrid_pq4_quantized_with_lookup(
+                        assign_hybrid_pq4_quantized_with_lookup_into(
                             packed,
-                            &quantized,
+                            &assignment.pq4_quantized_lookup_tables,
                             vector_slice,
                             centers_raw_slice,
                             codes.nrows(),
                             self.dim,
                             self.k,
                             top_l,
-                        ))
+                            &mut assignment.labels,
+                            &mut assignment.distances,
+                        );
+                        Ok(())
                     } else {
-                        Ok(assign_hybrid_pq4_with_lookup(
+                        assign_hybrid_pq4_with_lookup_into(
                             packed,
                             vector_slice,
                             centers_raw_slice,
-                            &lookup_tables,
+                            &assignment.lookup_tables,
                             codes.nrows(),
                             self.num_subquantizers,
                             self.dim,
                             self.k,
                             top_l,
-                        ))
+                            &mut assignment.labels,
+                            &mut assignment.distances,
+                        );
+                        Ok(())
                     }
                 } else {
-                    Ok(assign_hybrid_pq4_with_lookup(
+                    assign_hybrid_pq4_with_lookup_into(
                         packed,
                         vector_slice,
                         centers_raw_slice,
-                        &lookup_tables,
+                        &assignment.lookup_tables,
                         codes.nrows(),
                         self.num_subquantizers,
                         self.dim,
                         self.k,
                         top_l,
-                    ))
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    );
+                    Ok(())
                 }
             } else {
-                Ok(assign_hybrid_with_lookup(
+                assign_hybrid_with_lookup_into(
                     code_slice,
                     vector_slice,
                     centers_raw_slice,
-                    &lookup_tables,
+                    &assignment.lookup_tables,
                     codes.nrows(),
                     self.num_subquantizers,
                     self.codebook_size,
                     self.dim,
                     self.k,
                     top_l,
-                ))
+                    &mut assignment.labels,
+                    &mut assignment.distances,
+                );
+                Ok(())
             }
         } else {
             let centers_pq_slice = centers_pq
@@ -1259,7 +1426,7 @@ impl PqKMeans {
                 .codewords
                 .as_slice()
                 .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
-            Ok(assign_hybrid_direct_adc(
+            assign_hybrid_direct_adc_into(
                 code_slice,
                 vector_slice,
                 centers_raw_slice,
@@ -1272,7 +1439,10 @@ impl PqKMeans {
                 self.dim,
                 self.k,
                 top_l,
-            ))
+                &mut assignment.labels,
+                &mut assignment.distances,
+            );
+            Ok(())
         }
     }
 
@@ -1282,17 +1452,14 @@ impl PqKMeans {
         rows: usize,
         labels: &[usize],
         distances: &[f32],
-        previous_centers: ArrayView2<'_, f32>,
-    ) -> Result<Array2<f32>> {
+        centers: &mut Array2<f32>,
+        bucket_scratch: &mut LabelBucketBuffers,
+    ) -> Result<()> {
         let codewords = self
             .codewords
             .as_slice()
             .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
-        let buckets = bucket_rows_by_label(labels, self.k);
-        let previous = previous_centers
-            .as_slice()
-            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
-        let mut centers = Array2::<f32>::zeros((self.k, self.dim));
+        let buckets = bucket_scratch.build(labels, self.k);
         let centers_slice = centers
             .as_slice_mut()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
@@ -1300,7 +1467,6 @@ impl PqKMeans {
             .par_chunks_mut(self.dim)
             .enumerate()
             .for_each(|(cluster, center)| {
-                let offset = cluster * self.dim;
                 mean_dense_center_from_codes_into(
                     codes,
                     buckets.rows_for(cluster),
@@ -1308,7 +1474,6 @@ impl PqKMeans {
                     self.num_subquantizers,
                     self.codebook_size,
                     self.subdim,
-                    &previous[offset..offset + self.dim],
                     center,
                 );
             });
@@ -1332,7 +1497,7 @@ impl PqKMeans {
             );
         }
 
-        Ok(centers)
+        Ok(())
     }
 
     fn update_dense_centers_from_vectors(
@@ -1340,16 +1505,13 @@ impl PqKMeans {
         vectors: ArrayView2<'_, f32>,
         labels: &[usize],
         distances: &[f32],
-        previous_centers: ArrayView2<'_, f32>,
-    ) -> Result<Array2<f32>> {
+        centers: &mut Array2<f32>,
+        bucket_scratch: &mut LabelBucketBuffers,
+    ) -> Result<()> {
         let vector_slice = vectors
             .as_slice()
             .ok_or_else(|| invalid_argument("input vectors must be C-contiguous"))?;
-        let buckets = bucket_rows_by_label(labels, self.k);
-        let previous = previous_centers
-            .as_slice()
-            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
-        let mut centers = Array2::<f32>::zeros((self.k, self.dim));
+        let buckets = bucket_scratch.build(labels, self.k);
         let centers_slice = centers
             .as_slice_mut()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
@@ -1357,12 +1519,10 @@ impl PqKMeans {
             .par_chunks_mut(self.dim)
             .enumerate()
             .for_each(|(cluster, center)| {
-                let offset = cluster * self.dim;
                 mean_dense_center_from_vectors_into(
                     vector_slice,
                     buckets.rows_for(cluster),
                     self.dim,
-                    &previous[offset..offset + self.dim],
                     center,
                 );
             });
@@ -1380,7 +1540,7 @@ impl PqKMeans {
                 .copy_from_slice(&vector_slice[source_offset..source_offset + self.dim]);
         }
 
-        Ok(centers)
+        Ok(())
     }
 }
 
@@ -1442,42 +1602,58 @@ pub(crate) fn distance_index(
     (subspace * codebook_size + left) * codebook_size + right
 }
 
-struct LabelBuckets {
+#[derive(Debug, Default)]
+struct LabelBucketBuffers {
     sizes: Vec<usize>,
     offsets: Vec<usize>,
+    cursors: Vec<usize>,
     rows: Vec<usize>,
 }
 
-impl LabelBuckets {
-    #[inline]
-    fn rows_for(&self, cluster: usize) -> &[usize] {
-        &self.rows[self.offsets[cluster]..self.offsets[cluster + 1]]
+impl LabelBucketBuffers {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn build<'a>(&'a mut self, labels: &[usize], k: usize) -> LabelBuckets<'a> {
+        self.sizes.resize(k, 0);
+        self.sizes.fill(0);
+        for &label in labels {
+            self.sizes[label] += 1;
+        }
+
+        self.offsets.resize(k + 1, 0);
+        for cluster in 0..k {
+            self.offsets[cluster + 1] = self.offsets[cluster] + self.sizes[cluster];
+        }
+
+        self.cursors.resize(k, 0);
+        self.cursors.copy_from_slice(&self.offsets[..k]);
+        self.rows.resize(labels.len(), 0);
+        for (row_idx, &label) in labels.iter().enumerate() {
+            let cursor = &mut self.cursors[label];
+            self.rows[*cursor] = row_idx;
+            *cursor += 1;
+        }
+
+        LabelBuckets {
+            sizes: &self.sizes,
+            offsets: &self.offsets,
+            rows: &self.rows,
+        }
     }
 }
 
-fn bucket_rows_by_label(labels: &[usize], k: usize) -> LabelBuckets {
-    let mut sizes = vec![0usize; k];
-    for &label in labels {
-        sizes[label] += 1;
-    }
+struct LabelBuckets<'a> {
+    sizes: &'a [usize],
+    offsets: &'a [usize],
+    rows: &'a [usize],
+}
 
-    let mut offsets = Vec::with_capacity(k + 1);
-    offsets.push(0);
-    for &size in &sizes {
-        offsets.push(offsets.last().copied().unwrap_or(0) + size);
-    }
-
-    let mut cursors = offsets[..k].to_vec();
-    let mut rows = vec![0usize; labels.len()];
-    for (row_idx, &label) in labels.iter().enumerate() {
-        let cursor = &mut cursors[label];
-        rows[*cursor] = row_idx;
-        *cursor += 1;
-    }
-    LabelBuckets {
-        sizes,
-        offsets,
-        rows,
+impl LabelBuckets<'_> {
+    #[inline]
+    fn rows_for(&self, cluster: usize) -> &[usize] {
+        &self.rows[self.offsets[cluster]..self.offsets[cluster + 1]]
     }
 }
 
@@ -1485,11 +1661,9 @@ fn mean_dense_center_from_vectors_into(
     vectors: &[f32],
     rows: &[usize],
     dim: usize,
-    previous_center: &[f32],
     center: &mut [f32],
 ) {
     if rows.is_empty() {
-        center.copy_from_slice(previous_center);
         return;
     }
 
@@ -1531,12 +1705,10 @@ fn mean_dense_center_from_codes_into(
     num_subquantizers: usize,
     codebook_size: usize,
     subdim: usize,
-    previous_center: &[f32],
     center: &mut [f32],
 ) {
     let dim = num_subquantizers * subdim;
     if rows.is_empty() {
-        center.copy_from_slice(previous_center);
         return;
     }
 
@@ -1683,16 +1855,18 @@ fn select_farthest_rows(distances: &[f32], count: usize) -> Vec<usize> {
         .collect()
 }
 
-fn assign_with_lookup(
+fn assign_with_lookup_into(
     codes: &[u8],
     lookup_tables: &[f32],
     rows: usize,
     num_subquantizers: usize,
     codebook_size: usize,
     k: usize,
-) -> (Vec<usize>, Vec<f32>) {
-    let mut labels = vec![0usize; rows];
-    let mut distances = vec![0.0f32; rows];
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -1707,10 +1881,9 @@ fn assign_with_lookup(
                 distance_chunk[lane] = best_distance;
             }
         });
-    (labels, distances)
 }
 
-fn assign_direct(
+fn assign_direct_into(
     codes: &[u8],
     centers: &[u8],
     codeword_distances: &[f32],
@@ -1718,9 +1891,11 @@ fn assign_direct(
     num_subquantizers: usize,
     codebook_size: usize,
     k: usize,
-) -> (Vec<usize>, Vec<f32>) {
-    let mut labels = vec![0usize; rows];
-    let mut distances = vec![0.0f32; rows];
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -1754,10 +1929,9 @@ fn assign_direct(
                 distance_chunk[lane] = best_distance;
             }
         });
-    (labels, distances)
 }
 
-fn assign_adc_direct(
+fn assign_adc_direct_into(
     codes: &[u8],
     centers_pq: &[f32],
     codewords: &[f32],
@@ -1766,11 +1940,13 @@ fn assign_adc_direct(
     codebook_size: usize,
     subdim: usize,
     k: usize,
-) -> (Vec<usize>, Vec<f32>) {
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
     let dim = num_subquantizers * subdim;
     let kernel = DistanceKernel::for_subdim(subdim);
-    let mut labels = vec![0usize; rows];
-    let mut distances = vec![0.0f32; rows];
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -1801,7 +1977,6 @@ fn assign_adc_direct(
                 distance_chunk[lane] = best_distance;
             }
         });
-    (labels, distances)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1982,7 +2157,7 @@ fn top_l_adc_candidates_direct(
     sort_candidates(candidates);
 }
 
-fn assign_hybrid_with_lookup(
+fn assign_hybrid_with_lookup_into(
     codes: &[u8],
     vectors: &[f32],
     centers_raw: &[f32],
@@ -1993,10 +2168,12 @@ fn assign_hybrid_with_lookup(
     dim: usize,
     k: usize,
     top_l: usize,
-) -> (Vec<usize>, Vec<f32>) {
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
     let kernel = DistanceKernel::for_subdim(dim);
-    let mut labels = vec![0usize; rows];
-    let mut distances = vec![0.0f32; rows];
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -2024,9 +2201,9 @@ fn assign_hybrid_with_lookup(
                 }
             },
         );
-    (labels, distances)
 }
 
+#[cfg(test)]
 fn assign_hybrid_pq4_with_lookup(
     packed: &PackedPq4Codes,
     vectors: &[f32],
@@ -2038,9 +2215,40 @@ fn assign_hybrid_pq4_with_lookup(
     k: usize,
     top_l: usize,
 ) -> (Vec<usize>, Vec<f32>) {
-    let kernel = DistanceKernel::for_subdim(dim);
     let mut labels = vec![0usize; rows];
     let mut distances = vec![0.0f32; rows];
+    assign_hybrid_pq4_with_lookup_into(
+        packed,
+        vectors,
+        centers_raw,
+        lookup_tables,
+        rows,
+        num_subquantizers,
+        dim,
+        k,
+        top_l,
+        &mut labels,
+        &mut distances,
+    );
+    (labels, distances)
+}
+
+fn assign_hybrid_pq4_with_lookup_into(
+    packed: &PackedPq4Codes,
+    vectors: &[f32],
+    centers_raw: &[f32],
+    lookup_tables: &[f32],
+    rows: usize,
+    num_subquantizers: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
+    let kernel = DistanceKernel::for_subdim(dim);
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -2068,9 +2276,9 @@ fn assign_hybrid_pq4_with_lookup(
                 }
             },
         );
-    (labels, distances)
 }
 
+#[cfg(test)]
 fn assign_hybrid_pq4_quantized_with_lookup(
     packed: &PackedPq4Codes,
     quantized: &QuantizedPq4LookupTables,
@@ -2081,59 +2289,95 @@ fn assign_hybrid_pq4_quantized_with_lookup(
     k: usize,
     top_l: usize,
 ) -> (Vec<usize>, Vec<f32>) {
-    let kernel = DistanceKernel::for_subdim(dim);
-    let scan_cluster = selected_pq4_scan_cluster();
     let mut labels = vec![0usize; rows];
     let mut distances = vec![0.0f32; rows];
-    labels
-        .par_chunks_mut(crate::pq4::PQ4_BLOCK_ROWS)
-        .zip(distances.par_chunks_mut(crate::pq4::PQ4_BLOCK_ROWS))
-        .enumerate()
-        .for_each_init(
-            || Pq4HybridBlockScratch::new(top_l),
-            |scratch, (block, (label_block, distance_block))| {
-                scratch.reset(label_block.len());
-
-                for cluster in 0..k {
-                    unsafe {
-                        scan_cluster(packed, quantized, block, cluster, &mut scratch.scores);
-                    }
-                    for lane in 0..label_block.len() {
-                        let start = lane * top_l;
-                        let stop = start + top_l;
-                        push_top_candidate_slot(
-                            &mut scratch.candidates[start..stop],
-                            &mut scratch.candidate_lens[lane],
-                            ClusterCandidate {
-                                cluster,
-                                distance: scratch.scores[lane] as f32,
-                            },
-                        );
-                    }
-                }
-
-                for lane in 0..label_block.len() {
-                    let start = lane * top_l;
-                    let stop = start + scratch.candidate_lens[lane];
-                    sort_candidates(&mut scratch.candidates[start..stop]);
-                    let row = block * crate::pq4::PQ4_BLOCK_ROWS + lane;
-                    let vector_row = &vectors[row * dim..(row + 1) * dim];
-                    let (best_label, best_distance) = best_exact_candidate(
-                        vector_row,
-                        centers_raw,
-                        dim,
-                        &scratch.candidates[start..stop],
-                        kernel,
-                    );
-                    label_block[lane] = best_label;
-                    distance_block[lane] = best_distance;
-                }
-            },
-        );
+    assign_hybrid_pq4_quantized_with_lookup_into(
+        packed,
+        quantized,
+        vectors,
+        centers_raw,
+        rows,
+        dim,
+        k,
+        top_l,
+        &mut labels,
+        &mut distances,
+    );
     (labels, distances)
 }
 
-fn assign_hybrid_direct_adc(
+fn assign_hybrid_pq4_quantized_with_lookup_into(
+    packed: &PackedPq4Codes,
+    quantized: &QuantizedPq4LookupTables,
+    vectors: &[f32],
+    centers_raw: &[f32],
+    rows: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
+    let kernel = DistanceKernel::for_subdim(dim);
+    let scan_cluster = selected_pq4_scan_cluster();
+    labels
+        .par_chunks_mut(ASSIGN_CHUNK_ROWS)
+        .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
+        .enumerate()
+        .for_each_init(
+            || Pq4HybridBlockScratch::new(top_l),
+            |scratch, (task_idx, (label_task, distance_task))| {
+                let first_block = task_idx * (ASSIGN_CHUNK_ROWS / crate::pq4::PQ4_BLOCK_ROWS);
+                for local_block in 0..label_task.len().div_ceil(crate::pq4::PQ4_BLOCK_ROWS) {
+                    let block = first_block + local_block;
+                    let lane_start = local_block * crate::pq4::PQ4_BLOCK_ROWS;
+                    let lane_stop = (lane_start + crate::pq4::PQ4_BLOCK_ROWS).min(label_task.len());
+                    let label_block = &mut label_task[lane_start..lane_stop];
+                    let distance_block = &mut distance_task[lane_start..lane_stop];
+                    scratch.reset(label_block.len());
+
+                    for cluster in 0..k {
+                        unsafe {
+                            scan_cluster(packed, quantized, block, cluster, &mut scratch.scores);
+                        }
+                        for lane in 0..label_block.len() {
+                            let start = lane * top_l;
+                            let stop = start + top_l;
+                            push_top_candidate_slot(
+                                &mut scratch.candidates[start..stop],
+                                &mut scratch.candidate_lens[lane],
+                                ClusterCandidate {
+                                    cluster,
+                                    distance: scratch.scores[lane] as f32,
+                                },
+                            );
+                        }
+                    }
+
+                    for lane in 0..label_block.len() {
+                        let start = lane * top_l;
+                        let stop = start + scratch.candidate_lens[lane];
+                        sort_candidates(&mut scratch.candidates[start..stop]);
+                        let row = block * crate::pq4::PQ4_BLOCK_ROWS + lane;
+                        let vector_row = &vectors[row * dim..(row + 1) * dim];
+                        let (best_label, best_distance) = best_exact_candidate(
+                            vector_row,
+                            centers_raw,
+                            dim,
+                            &scratch.candidates[start..stop],
+                            kernel,
+                        );
+                        label_block[lane] = best_label;
+                        distance_block[lane] = best_distance;
+                    }
+                }
+            },
+        );
+}
+
+fn assign_hybrid_direct_adc_into(
     codes: &[u8],
     vectors: &[f32],
     centers_raw: &[f32],
@@ -2146,10 +2390,12 @@ fn assign_hybrid_direct_adc(
     dim: usize,
     k: usize,
     top_l: usize,
-) -> (Vec<usize>, Vec<f32>) {
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
     let kernel = DistanceKernel::for_subdim(dim);
-    let mut labels = vec![0usize; rows];
-    let mut distances = vec![0.0f32; rows];
     let adc_kernel = DistanceKernel::for_subdim(subdim);
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
@@ -2183,19 +2429,20 @@ fn assign_hybrid_direct_adc(
                 }
             },
         );
-    (labels, distances)
 }
 
-fn assign_exact_dense(
+fn assign_exact_dense_into(
     vectors: &[f32],
     centers_raw: &[f32],
     rows: usize,
     dim: usize,
     k: usize,
-) -> (Vec<usize>, Vec<f32>) {
+    labels: &mut [usize],
+    distances: &mut [f32],
+) {
+    debug_assert_eq!(labels.len(), rows);
+    debug_assert_eq!(distances.len(), rows);
     let kernel = DistanceKernel::for_subdim(dim);
-    let mut labels = vec![0usize; rows];
-    let mut distances = vec![0.0f32; rows];
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -2219,7 +2466,6 @@ fn assign_exact_dense(
                 distance_chunk[lane] = best_distance;
             }
         });
-    (labels, distances)
 }
 
 fn best_exact_candidate(
