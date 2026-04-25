@@ -166,6 +166,41 @@ fn hybrid_top_l_one_matches_adc_top_one_for_fixed_centers() {
 }
 
 #[test]
+fn hybrid_pq4_packed_top_l_matches_direct_adc_shortlist() {
+    let (vectors, _) = synthetic_vectors(37, 5, 40, 20);
+    let mut encoder = ProductQuantizer::new(5, 16, 6, 37, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let centers = seeded_dense_centers(vectors.view(), 5, 40);
+
+    let mut packed_clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        5,
+        6,
+        37,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    packed_clusterer
+        .set_dense_cluster_centers(centers.clone())
+        .unwrap();
+
+    let mut direct_clusterer =
+        PqKMeans::new(encoder.codewords().unwrap().to_owned(), 5, 6, 37, false, 0).unwrap();
+    direct_clusterer.set_dense_cluster_centers(centers).unwrap();
+
+    assert_eq!(
+        packed_clusterer
+            .predict_hybrid(codes.view(), vectors.view(), 2)
+            .unwrap(),
+        direct_clusterer
+            .predict_hybrid(codes.view(), vectors.view(), 2)
+            .unwrap()
+    );
+}
+
+#[test]
 fn pqkmeans_supports_configurable_initialization_methods() {
     let (vectors, _) = synthetic_vectors(29, 4, 32, 16);
     let mut encoder = ProductQuantizer::new(4, 16, 5, 29, 0).unwrap();

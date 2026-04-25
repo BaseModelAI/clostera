@@ -65,13 +65,17 @@ impl PackedPq4Codes {
         self.num_subquantizers
     }
 
+    pub(crate) fn pair_count(&self) -> usize {
+        self.pair_count
+    }
+
     #[inline]
     fn offset(pair_count: usize, block: usize, pair: usize, lane: usize) -> usize {
         (block * pair_count + pair) * PQ4_BLOCK_ROWS + lane
     }
 
     #[inline]
-    fn byte(&self, block: usize, pair: usize, lane: usize) -> u8 {
+    pub(crate) fn byte(&self, block: usize, pair: usize, lane: usize) -> u8 {
         self.data[Self::offset(self.pair_count, block, pair, lane)]
     }
 

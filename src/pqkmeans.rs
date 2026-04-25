@@ -394,11 +394,17 @@ impl PqKMeans {
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let center_indices = self.initialize_center_indices(codes_slice, codes.nrows())?;
         let mut centers_raw = self.take_raw_center_rows(vectors, &center_indices)?;
+        let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
         self.inertia_history.clear();
 
         for iteration in 0..self.iterations {
-            let (labels, distances) =
-                self.assign_hybrid(codes, vectors, centers_raw.view(), refine_exact_top_l)?;
+            let (labels, distances) = self.assign_hybrid(
+                codes,
+                vectors,
+                centers_raw.view(),
+                refine_exact_top_l,
+                packed_pq4.as_ref(),
+            )?;
             let inertia =
                 distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
             self.labels = labels;
@@ -474,8 +480,17 @@ impl PqKMeans {
             .dense_cluster_centers
             .as_ref()
             .ok_or_else(|| invalid_argument("dense cluster centers are not initialized"))?;
-        let (labels, _) =
-            self.assign_hybrid(codes, vectors, centers_raw.view(), refine_exact_top_l)?;
+        let code_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
+        let (labels, _) = self.assign_hybrid(
+            codes,
+            vectors,
+            centers_raw.view(),
+            refine_exact_top_l,
+            packed_pq4.as_ref(),
+        )?;
         Ok(labels)
     }
 
@@ -1129,6 +1144,7 @@ impl PqKMeans {
         vectors: ArrayView2<'_, f32>,
         centers_raw: ArrayView2<'_, f32>,
         refine_exact_top_l: usize,
+        packed_pq4: Option<&PackedPq4Codes>,
     ) -> Result<(Vec<usize>, Vec<f32>)> {
         let code_slice = codes
             .as_slice()
@@ -1152,18 +1168,32 @@ impl PqKMeans {
 
         let centers_pq = self.centers_to_pq_space(centers_raw)?;
         if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq.view()) {
-            Ok(assign_hybrid_with_lookup(
-                code_slice,
-                vector_slice,
-                centers_raw_slice,
-                &lookup_tables,
-                codes.nrows(),
-                self.num_subquantizers,
-                self.codebook_size,
-                self.dim,
-                self.k,
-                top_l,
-            ))
+            if let Some(packed) = packed_pq4 {
+                Ok(assign_hybrid_pq4_with_lookup(
+                    packed,
+                    vector_slice,
+                    centers_raw_slice,
+                    &lookup_tables,
+                    codes.nrows(),
+                    self.num_subquantizers,
+                    self.dim,
+                    self.k,
+                    top_l,
+                ))
+            } else {
+                Ok(assign_hybrid_with_lookup(
+                    code_slice,
+                    vector_slice,
+                    centers_raw_slice,
+                    &lookup_tables,
+                    codes.nrows(),
+                    self.num_subquantizers,
+                    self.codebook_size,
+                    self.dim,
+                    self.k,
+                    top_l,
+                ))
+            }
         } else {
             let centers_pq_slice = centers_pq
                 .as_slice()
@@ -1654,6 +1684,37 @@ fn top_l_lookup_candidates(
     sort_candidates(candidates);
 }
 
+fn top_l_pq4_lookup_candidates(
+    packed: &PackedPq4Codes,
+    row_idx: usize,
+    lookup_tables: &[f32],
+    num_subquantizers: usize,
+    k: usize,
+    top_l: usize,
+    candidates: &mut Vec<ClusterCandidate>,
+) {
+    candidates.clear();
+    let block = row_idx / crate::pq4::PQ4_BLOCK_ROWS;
+    let lane = row_idx % crate::pq4::PQ4_BLOCK_ROWS;
+    for cluster in 0..k {
+        let mut distance = 0.0f32;
+        for pair in 0..packed.pair_count() {
+            let byte = packed.byte(block, pair, lane);
+            let left_subspace = pair * 2;
+            let left_code = (byte & 0x0f) as usize;
+            distance += lookup_tables[(left_subspace * 16 + left_code) * k + cluster];
+
+            let right_subspace = left_subspace + 1;
+            if right_subspace < num_subquantizers {
+                let right_code = (byte >> 4) as usize;
+                distance += lookup_tables[(right_subspace * 16 + right_code) * k + cluster];
+            }
+        }
+        push_top_candidate(candidates, top_l, ClusterCandidate { cluster, distance });
+    }
+    sort_candidates(candidates);
+}
+
 fn top_l_adc_candidates_direct(
     code_row: &[u8],
     centers_pq: &[f32],
@@ -1709,6 +1770,44 @@ fn assign_hybrid_with_lookup(
                 code_row,
                 lookup_tables,
                 codebook_size,
+                k,
+                top_l,
+                &mut candidates,
+            );
+            let (best_label, best_distance) =
+                best_exact_candidate(vector_row, centers_raw, dim, &candidates, kernel);
+            *label = best_label;
+            *distance = best_distance;
+        });
+    (labels, distances)
+}
+
+fn assign_hybrid_pq4_with_lookup(
+    packed: &PackedPq4Codes,
+    vectors: &[f32],
+    centers_raw: &[f32],
+    lookup_tables: &[f32],
+    rows: usize,
+    num_subquantizers: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let kernel = DistanceKernel::for_subdim(dim);
+    let mut labels = vec![0usize; rows];
+    let mut distances = vec![0.0f32; rows];
+    labels
+        .par_iter_mut()
+        .zip(distances.par_iter_mut())
+        .zip(vectors.par_chunks(dim).take(rows))
+        .enumerate()
+        .for_each(|(row_idx, ((label, distance), vector_row))| {
+            let mut candidates = Vec::with_capacity(top_l);
+            top_l_pq4_lookup_candidates(
+                packed,
+                row_idx,
+                lookup_tables,
+                num_subquantizers,
                 k,
                 top_l,
                 &mut candidates,

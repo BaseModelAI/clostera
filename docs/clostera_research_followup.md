@@ -40,6 +40,7 @@ This note records the second-pass review of `IMPROVEMENTS_*.md` and the web rese
 - Reworked compressed `PqKMeans` center voting around per-cluster buckets, allowing parallel updates without a huge per-thread `K * M * Ks` count tensor.
 - Added a Rust PQ4 packed-code layout for `Ks=16`, using 32-row blocks and two 4-bit subquantizer codes per byte.
 - Routed compressed and ADC lookup assignment through the packed PQ4 layout when available.
+- Routed hybrid exact-refine top-`L` shortlist generation through the same packed PQ4 layout when available.
 - Added Clostera-only benchmark variants for `fastest+pq4`, `quality+adc+pq4`, and `quality+hybrid-L4+pq4`, including actual `M`, `Ks`, bit width, and packed-assignment metadata in each result row.
 
 ## Frontier Lanes
