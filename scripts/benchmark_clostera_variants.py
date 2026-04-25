@@ -129,16 +129,53 @@ def cleanup_memmap_array(array: np.ndarray | None, path: Path | None) -> None:
 def variant_config(variant: str) -> dict[str, Any]:
     if variant in {"clostera-fastest", "fastest+speed-wins"}:
         return {"opq_iterations": 0, "quality_mode": "compressed", "top_l": 1, "nredo": 1}
+    if variant == "fastest+pq4":
+        return {
+            "opq_iterations": 0,
+            "quality_mode": "compressed",
+            "top_l": 1,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+        }
     if variant == "clostera-quality":
         return {"opq_iterations": None, "quality_mode": "compressed", "top_l": 1, "nredo": 1}
     if variant in {"quality-adc", "quality+adc"}:
         return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1, "nredo": 1}
     if variant == "quality+adc+nredo":
         return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1, "nredo": 4}
+    if variant == "quality+adc+pq4":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "adc",
+            "top_l": 1,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+        }
+    if variant.startswith("quality+hybrid-L") and variant.endswith("+pq4"):
+        top_l = int(variant.removeprefix("quality+hybrid-L").removesuffix("+pq4"))
+        return {
+            "opq_iterations": None,
+            "quality_mode": "hybrid",
+            "top_l": top_l,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+        }
     for prefix in ("quality-hybrid-L", "quality+hybrid-L"):
         if variant.startswith(prefix):
             return {"opq_iterations": None, "quality_mode": "hybrid", "top_l": int(variant.removeprefix(prefix)), "nredo": 1}
     raise ValueError(f"unknown variant {variant!r}")
+
+
+def variant_codec_settings(config: dict[str, Any], *, dim: int, num_subquantizers: int, codebook_size: int) -> tuple[int, int]:
+    resolved_codebook_size = int(config.get("codebook_size", codebook_size))
+    factor = int(config.get("num_subquantizers_factor", 1))
+    requested_m = int(num_subquantizers) * max(1, factor)
+    if dim % requested_m == 0:
+        return requested_m, resolved_codebook_size
+    return int(num_subquantizers), resolved_codebook_size
 
 
 def reconstruction_mse(encoder: clostera.PQEncoder, sample_vectors: np.ndarray, batch_rows: int) -> float:
@@ -223,11 +260,17 @@ def build_runner(
     quality_mode = str(config["quality_mode"])
     top_l = int(config["top_l"])
     nredo = int(config["nredo"])
+    variant_num_subquantizers, variant_codebook_size = variant_codec_settings(
+        config,
+        dim=int(vectors.shape[1]),
+        num_subquantizers=num_subquantizers,
+        codebook_size=codebook_size,
+    )
 
     def run() -> dict[str, Any]:
         encoder = clostera.PQEncoder(
-            num_subquantizers=num_subquantizers,
-            codebook_size=codebook_size,
+            num_subquantizers=variant_num_subquantizers,
+            codebook_size=variant_codebook_size,
             iterations=pq_iterations,
             seed=seed,
             opq_iterations=variant_opq_iterations,
@@ -267,6 +310,10 @@ def build_runner(
                 "quality_mode": quality_mode,
                 "refine_exact_top_l": top_l,
                 "nredo": nredo,
+                "num_subquantizers": int(variant_num_subquantizers),
+                "codebook_size": int(variant_codebook_size),
+                "pq_bits": int(np.log2(variant_codebook_size)) if variant_codebook_size > 0 else 0,
+                "packed_pq4_assignment": bool(variant_codebook_size == 16),
                 "k": int(k),
                 "pq_fit_seconds": float(pq_fit_seconds),
                 "encode_seconds": float(encode_seconds),

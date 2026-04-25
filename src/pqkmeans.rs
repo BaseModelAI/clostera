@@ -10,6 +10,7 @@ use rayon::prelude::*;
 
 use crate::error::{Result, invalid_argument};
 use crate::math::{apply_rotation, argmin_slice};
+use crate::pq4::{PackedPq4Codes, assign_pq4_lookup};
 use crate::simd::{DistanceKernel, scaled_add_assign, select_lookup_min};
 
 const EARLY_STOPPING_MIN_ITERATIONS: usize = 3;
@@ -286,6 +287,7 @@ impl PqKMeans {
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let mut profile = FitProfile::from_env();
         let profile_start = Instant::now();
+        let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
         let mut centers = self.initialize_centers(codes_slice, codes.nrows())?;
         if profile.enabled {
             FitProfile::add_duration(&mut profile.init_seconds, profile_start);
@@ -293,7 +295,8 @@ impl PqKMeans {
         self.inertia_history.clear();
 
         for iteration in 0..self.iterations {
-            let (labels, distances) = self.assign_codes(codes, centers.view(), &mut profile)?;
+            let (labels, distances) =
+                self.assign_codes(codes, centers.view(), &mut profile, packed_pq4.as_ref())?;
             let inertia =
                 distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
             self.labels = labels;
@@ -335,10 +338,12 @@ impl PqKMeans {
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let center_indices = self.initialize_center_indices(codes_slice, codes.nrows())?;
         let mut centers_pq = self.decode_center_indices_to_pq(codes_slice, &center_indices)?;
+        let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
         self.inertia_history.clear();
 
         for iteration in 0..self.iterations {
-            let (labels, distances) = self.assign_adc(codes, centers_pq.view())?;
+            let (labels, distances) =
+                self.assign_adc(codes, centers_pq.view(), packed_pq4.as_ref())?;
             let inertia =
                 distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
             self.labels = labels;
@@ -428,7 +433,12 @@ impl PqKMeans {
             .as_ref()
             .ok_or_else(|| invalid_argument("cluster centers are not initialized"))?;
         let mut profile = FitProfile::default();
-        let (labels, _) = self.assign_codes(codes, centers.view(), &mut profile)?;
+        let code_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
+        let (labels, _) =
+            self.assign_codes(codes, centers.view(), &mut profile, packed_pq4.as_ref())?;
         Ok(labels)
     }
 
@@ -439,7 +449,11 @@ impl PqKMeans {
             .as_ref()
             .ok_or_else(|| invalid_argument("dense cluster centers are not initialized"))?;
         let centers_pq = self.centers_to_pq_space(centers_raw.view())?;
-        let (labels, _) = self.assign_adc(codes, centers_pq.view())?;
+        let code_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
+        let (labels, _) = self.assign_adc(codes, centers_pq.view(), packed_pq4.as_ref())?;
         Ok(labels)
     }
 
@@ -687,6 +701,7 @@ impl PqKMeans {
         codes: ArrayView2<'_, u8>,
         centers: ArrayView2<'_, u8>,
         profile: &mut FitProfile,
+        packed_pq4: Option<&PackedPq4Codes>,
     ) -> Result<(Vec<usize>, Vec<f32>)> {
         let code_slice = codes
             .as_slice()
@@ -701,14 +716,18 @@ impl PqKMeans {
                 FitProfile::add_duration(&mut profile.assign_build_lookup_seconds, start);
             }
             let eval_start = profile.enabled.then(Instant::now);
-            let result = assign_with_lookup(
-                code_slice,
-                &lookup_tables,
-                codes.nrows(),
-                self.num_subquantizers,
-                self.codebook_size,
-                self.k,
-            );
+            let result = if let Some(packed) = packed_pq4 {
+                assign_pq4_lookup(packed, &lookup_tables, self.k)
+            } else {
+                assign_with_lookup(
+                    code_slice,
+                    &lookup_tables,
+                    codes.nrows(),
+                    self.num_subquantizers,
+                    self.codebook_size,
+                    self.k,
+                )
+            };
             if let Some(start) = eval_start {
                 FitProfile::add_duration(&mut profile.assign_eval_seconds, start);
             }
@@ -738,6 +757,16 @@ impl PqKMeans {
             }
             Ok(result)
         }
+    }
+
+    fn pack_pq4_codes(&self, codes: &[u8], rows: usize) -> Result<Option<PackedPq4Codes>> {
+        if self.codebook_size != 16 {
+            return Ok(None);
+        }
+        let packed = PackedPq4Codes::pack(codes, rows, self.num_subquantizers)?;
+        debug_assert_eq!(packed.rows(), rows);
+        debug_assert_eq!(packed.num_subquantizers(), self.num_subquantizers);
+        Ok(Some(packed))
     }
 
     fn build_lookup_tables(&self, centers: &[u8]) -> Option<Vec<f32>> {
@@ -1055,6 +1084,7 @@ impl PqKMeans {
         &self,
         codes: ArrayView2<'_, u8>,
         centers_pq: ArrayView2<'_, f32>,
+        packed_pq4: Option<&PackedPq4Codes>,
     ) -> Result<(Vec<usize>, Vec<f32>)> {
         let code_slice = codes
             .as_slice()
@@ -1063,14 +1093,18 @@ impl PqKMeans {
             .as_slice()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
         if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq) {
-            Ok(assign_with_lookup(
-                code_slice,
-                &lookup_tables,
-                codes.nrows(),
-                self.num_subquantizers,
-                self.codebook_size,
-                self.k,
-            ))
+            if let Some(packed) = packed_pq4 {
+                Ok(assign_pq4_lookup(packed, &lookup_tables, self.k))
+            } else {
+                Ok(assign_with_lookup(
+                    code_slice,
+                    &lookup_tables,
+                    codes.nrows(),
+                    self.num_subquantizers,
+                    self.codebook_size,
+                    self.k,
+                ))
+            }
         } else {
             let codewords = self
                 .codewords

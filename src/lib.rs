@@ -3,6 +3,7 @@ mod autok;
 mod error;
 mod math;
 mod pq;
+mod pq4;
 mod pqkmeans;
 mod simd;
 pub use crate::pq::ProductQuantizer;

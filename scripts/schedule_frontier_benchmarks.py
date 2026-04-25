@@ -11,10 +11,13 @@ from typing import Any
 
 DEFAULT_VARIANTS = [
     "fastest+speed-wins",
+    "fastest+pq4",
     "quality+adc",
+    "quality+adc+pq4",
     "quality+adc+nredo",
     "quality+hybrid-L2",
     "quality+hybrid-L4",
+    "quality+hybrid-L4+pq4",
     "quality+hybrid-L8",
     "quality+hybrid-L16",
 ]
@@ -25,13 +28,13 @@ DEFAULT_SIMD_MODES = ["auto", "avx2", "avx512"]
 FUTURE_LANES = [
     {
         "name": "pq4-fastscan",
-        "status": "planned",
-        "reason": "Requires 4-bit encoder, packed code layout, quantized LUTs, and register-resident scan kernels.",
+        "status": "packed-layout-benchmarkable",
+        "reason": "Packed 4-bit blocked code layout and scalar lookup lane are benchmarkable; quantized register-resident scan kernels remain next.",
     },
     {
         "name": "pq4-fastscan+hybrid",
-        "status": "planned",
-        "reason": "Needs PQ4 shortlist generation plus exact dense refinement parity tests.",
+        "status": "codec-variant-benchmarkable",
+        "reason": "Hybrid can benchmark PQ4 codebooks now; packed top-L shortlist kernels and exact-refine parity tests remain next.",
     },
     {
         "name": "avq-cosine",

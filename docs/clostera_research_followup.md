@@ -38,10 +38,13 @@ This note records the second-pass review of `IMPROVEMENTS_*.md` and the web rese
 - Replaced full-sort empty-codeword reseeding with bounded top-row selection.
 - Parallelized Auto-K candidate fits.
 - Reworked compressed `PqKMeans` center voting around per-cluster buckets, allowing parallel updates without a huge per-thread `K * M * Ks` count tensor.
+- Added a Rust PQ4 packed-code layout for `Ks=16`, using 32-row blocks and two 4-bit subquantizer codes per byte.
+- Routed compressed and ADC lookup assignment through the packed PQ4 layout when available.
+- Added Clostera-only benchmark variants for `fastest+pq4`, `quality+adc+pq4`, and `quality+hybrid-L4+pq4`, including actual `M`, `Ks`, bit width, and packed-assignment metadata in each result row.
 
 ## Frontier Lanes
 
-- PQ4/FastScan, 4-bit packed SoA layouts, and AVX-512 kernels are not rejected. They are frontier implementation lanes that need their own Rust modules and benchmark gates. Faiss FastScan is built around packed batches and quantized LUTs, so it should be implemented as a deliberate layout and kernel change.
+- PQ4/FastScan, 4-bit packed SoA layouts, and AVX-512 kernels are not rejected. The first packed PQ4 layout is now benchmarkable; the remaining step is quantized `u8` lookup tables plus AVX2/AVX-512/NEON shuffle kernels that keep LUTs in registers.
 - AVQ/cosine/spherical clustering is the metric-objective lane. ScaNN AVQ is directly relevant, and the gate is quality on cosine-heavy embedding datasets without making users tune low-level knobs.
 - SOAR is the redundant-shortlist lane. It should be adapted as candidate generation for hybrid exact refinement rather than copied as an ANN index.
 - RaBitQ and TurboQuant are new encoder-family lanes. They should be evaluated as Rust quantizer backends behind auto-mode once their distance estimators pass correctness and speed tests.
