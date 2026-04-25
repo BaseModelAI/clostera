@@ -1,4 +1,7 @@
-use ndarray::{Array2, Array3, ArrayView2, Axis, s};
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
+
+use ndarray::{Array2, Array3, ArrayView2, s};
 use rand::{SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
@@ -9,6 +12,55 @@ use crate::math::{
     recommended_batch_rows, rotation_batch_mib,
 };
 use crate::simd::DistanceKernel;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DistanceCandidate {
+    distance: f32,
+    row_idx: usize,
+}
+
+impl Eq for DistanceCandidate {}
+
+impl Ord for DistanceCandidate {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.distance
+            .total_cmp(&other.distance)
+            .then_with(|| other.row_idx.cmp(&self.row_idx))
+    }
+}
+
+impl PartialOrd for DistanceCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn select_farthest_indices(distances: &[f32], count: usize) -> Vec<usize> {
+    if count == 0 {
+        return Vec::new();
+    }
+
+    let mut heap: BinaryHeap<Reverse<DistanceCandidate>> = BinaryHeap::with_capacity(count);
+    for (row_idx, &distance) in distances.iter().enumerate() {
+        let candidate = Reverse(DistanceCandidate { distance, row_idx });
+        if heap.len() < count {
+            heap.push(candidate);
+            continue;
+        }
+        if candidate.0 > heap.peek().expect("heap is non-empty").0 {
+            heap.pop();
+            heap.push(candidate);
+        }
+    }
+
+    let mut selected: Vec<DistanceCandidate> =
+        heap.into_iter().map(|candidate| candidate.0).collect();
+    selected.sort_unstable_by(|left, right| right.cmp(left));
+    selected
+        .into_iter()
+        .map(|candidate| candidate.row_idx)
+        .collect()
+}
 
 const ROTATION_BATCH_MIB: usize = 32;
 
@@ -222,30 +274,34 @@ impl ProductQuantizer {
         let mut assignments = vec![0usize; data.nrows()];
         let mut errors = vec![0f32; data.nrows()];
         let kernel = DistanceKernel::for_subdim(data.ncols());
+        let row_width = data.ncols();
 
         for _ in 0..self.iterations {
             let centers_slice = centers
                 .as_slice()
                 .ok_or_else(|| invalid_argument("center matrix must be C-contiguous"))?;
-            for (row_idx, row) in data.axis_iter(Axis(0)).enumerate() {
-                let subvector = row
-                    .as_slice()
-                    .ok_or_else(|| invalid_argument("subspace rows must be contiguous"))?;
-                let mut best_center = 0usize;
-                let mut best_distance = f32::INFINITY;
-                for center_idx in 0..self.codebook_size {
-                    let start = center_idx * data.ncols();
-                    let stop = start + data.ncols();
-                    let centroid = &centers_slice[start..stop];
-                    let distance = kernel.distance(subvector, centroid);
-                    if distance < best_distance {
-                        best_distance = distance;
-                        best_center = center_idx;
+            assignments
+                .par_iter_mut()
+                .zip(errors.par_iter_mut())
+                .enumerate()
+                .for_each(|(row_idx, (assignment, error))| {
+                    let row = data.row(row_idx);
+                    let subvector = row.as_slice().expect("subspace rows are contiguous");
+                    let mut best_center = 0usize;
+                    let mut best_distance = f32::INFINITY;
+                    for center_idx in 0..self.codebook_size {
+                        let start = center_idx * row_width;
+                        let stop = start + row_width;
+                        let centroid = &centers_slice[start..stop];
+                        let distance = kernel.distance(subvector, centroid);
+                        if distance < best_distance {
+                            best_distance = distance;
+                            best_center = center_idx;
+                        }
                     }
-                }
-                assignments[row_idx] = best_center;
-                errors[row_idx] = best_distance;
-            }
+                    *assignment = best_center;
+                    *error = best_distance;
+                });
 
             let (sums, counts) = assignments
                 .par_iter()
@@ -283,12 +339,8 @@ impl ProductQuantizer {
                     },
                 );
 
-            let mut farthest: Vec<usize> = (0..data.nrows()).collect();
-            farthest.sort_by(|&left, &right| {
-                errors[right]
-                    .partial_cmp(&errors[left])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            let empty_count = counts.iter().filter(|&&count| count == 0).count();
+            let farthest = select_farthest_indices(&errors, empty_count);
             let mut farthest_cursor = 0usize;
 
             for cluster in 0..self.codebook_size {

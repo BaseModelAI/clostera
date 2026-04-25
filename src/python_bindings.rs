@@ -6,7 +6,7 @@ use pyo3::types::PyDict;
 
 use crate::autok::{AutoKMethod, analyze_k_candidates as analyze_k_candidates_impl};
 use crate::error::ClosteraError;
-use crate::{PqKMeans, ProductQuantizer};
+use crate::{InitMethod, PqKMeans, ProductQuantizer};
 
 fn to_py_err(error: ClosteraError) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -139,7 +139,7 @@ pub struct PyPqKMeans {
 #[pymethods]
 impl PyPqKMeans {
     #[new]
-    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824, rotation=None))]
+    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824, rotation=None, init="farthest_first", early_stopping=false))]
     fn new(
         codewords: PyReadonlyArray3<'_, f32>,
         k: usize,
@@ -148,9 +148,11 @@ impl PyPqKMeans {
         verbose: bool,
         lookup_table_bytes: usize,
         rotation: Option<PyReadonlyArray2<'_, f32>>,
+        init: &str,
+        early_stopping: bool,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: PqKMeans::new_with_rotation(
+            inner: PqKMeans::new_with_options(
                 codewords.as_array().to_owned(),
                 rotation.map(|value| value.as_array().to_owned()),
                 k,
@@ -158,6 +160,8 @@ impl PyPqKMeans {
                 seed,
                 verbose,
                 lookup_table_bytes,
+                InitMethod::parse(init).map_err(to_py_err)?,
+                early_stopping,
             )
             .map_err(to_py_err)?,
         })

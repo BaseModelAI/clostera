@@ -6,7 +6,7 @@ mod pq;
 mod pqkmeans;
 mod simd;
 pub use crate::pq::ProductQuantizer;
-pub use crate::pqkmeans::PqKMeans;
+pub use crate::pqkmeans::{InitMethod, PqKMeans};
 
 #[cfg(feature = "python")]
 mod python_bindings;

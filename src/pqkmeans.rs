@@ -4,13 +4,39 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ndarray::{Array2, Array3, ArrayView1, ArrayView2, ArrayView3};
-use rand::{SeedableRng, seq::SliceRandom};
+use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
 use crate::error::{Result, invalid_argument};
 use crate::math::{apply_rotation, argmin_slice};
 use crate::simd::{DistanceKernel, scaled_add_assign, select_lookup_min};
+
+const EARLY_STOPPING_MIN_ITERATIONS: usize = 3;
+const EARLY_STOPPING_PATIENCE: usize = 2;
+const EARLY_STOPPING_RELATIVE_TOLERANCE: f64 = 1.0e-4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitMethod {
+    FarthestFirst,
+    KMeansPlusPlus,
+    Random,
+}
+
+impl InitMethod {
+    pub fn parse(name: &str) -> Result<Self> {
+        match name.to_ascii_lowercase().replace('_', "-").as_str() {
+            "farthest-first" | "farthest" | "deterministic" => Ok(Self::FarthestFirst),
+            "kmeans++" | "k-means++" | "pq-kmeans++" | "pq-kmeans-plus-plus" => {
+                Ok(Self::KMeansPlusPlus)
+            }
+            "random" => Ok(Self::Random),
+            _ => Err(invalid_argument(format!(
+                "unsupported init '{name}'; expected one of farthest_first, kmeans++, random"
+            ))),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DistanceCandidate {
@@ -92,6 +118,8 @@ pub struct PqKMeans {
     seed: u64,
     verbose: bool,
     lookup_table_bytes: usize,
+    init_method: InitMethod,
+    early_stopping: bool,
     cluster_centers: Option<Array2<u8>>,
     dense_cluster_centers: Option<Array2<f32>>,
     labels: Vec<usize>,
@@ -142,6 +170,32 @@ impl PqKMeans {
         )
     }
 
+    pub fn new_with_options(
+        codewords: Array3<f32>,
+        rotation: Option<Array2<f32>>,
+        k: usize,
+        iterations: usize,
+        seed: u64,
+        verbose: bool,
+        lookup_table_bytes: usize,
+        init_method: InitMethod,
+        early_stopping: bool,
+    ) -> Result<Self> {
+        let codeword_distances = Arc::<[f32]>::from(compute_codeword_distances(codewords.view()));
+        Self::with_codeword_distances_and_options(
+            codewords,
+            codeword_distances,
+            rotation,
+            k,
+            iterations,
+            seed,
+            verbose,
+            lookup_table_bytes,
+            init_method,
+            early_stopping,
+        )
+    }
+
     pub(crate) fn with_codeword_distances(
         codewords: Array3<f32>,
         codeword_distances: Arc<[f32]>,
@@ -151,6 +205,32 @@ impl PqKMeans {
         seed: u64,
         verbose: bool,
         lookup_table_bytes: usize,
+    ) -> Result<Self> {
+        Self::with_codeword_distances_and_options(
+            codewords,
+            codeword_distances,
+            rotation,
+            k,
+            iterations,
+            seed,
+            verbose,
+            lookup_table_bytes,
+            InitMethod::FarthestFirst,
+            false,
+        )
+    }
+
+    pub(crate) fn with_codeword_distances_and_options(
+        codewords: Array3<f32>,
+        codeword_distances: Arc<[f32]>,
+        rotation: Option<Array2<f32>>,
+        k: usize,
+        iterations: usize,
+        seed: u64,
+        verbose: bool,
+        lookup_table_bytes: usize,
+        init_method: InitMethod,
+        early_stopping: bool,
     ) -> Result<Self> {
         let (m, ks, ds) = codewords.dim();
         if m == 0 || ks == 0 || ds == 0 {
@@ -186,6 +266,8 @@ impl PqKMeans {
             seed,
             verbose,
             lookup_table_bytes,
+            init_method,
+            early_stopping,
             cluster_centers: None,
             dense_cluster_centers: None,
             labels: Vec::new(),
@@ -221,6 +303,10 @@ impl PqKMeans {
                 eprintln!("iteration={} inertia={:.6}", iteration, inertia);
             }
 
+            if self.early_stopping_reached() {
+                break;
+            }
+
             if iteration + 1 != self.iterations {
                 centers = self.update_centers(
                     codes,
@@ -234,7 +320,7 @@ impl PqKMeans {
 
         self.cluster_centers = Some(centers);
         self.dense_cluster_centers = None;
-        profile.emit(codes.nrows(), self.k, self.iterations);
+        profile.emit(codes.nrows(), self.k, self.inertia_history.len());
         Ok(())
     }
 
@@ -260,6 +346,10 @@ impl PqKMeans {
 
             if self.verbose {
                 eprintln!("iteration={} adc_inertia={:.6}", iteration, inertia);
+            }
+
+            if self.early_stopping_reached() {
+                break;
             }
 
             if iteration + 1 != self.iterations {
@@ -311,6 +401,10 @@ impl PqKMeans {
 
             if self.verbose {
                 eprintln!("iteration={} hybrid_inertia={:.6}", iteration, inertia);
+            }
+
+            if self.early_stopping_reached() {
+                break;
             }
 
             if iteration + 1 != self.iterations {
@@ -474,6 +568,21 @@ impl PqKMeans {
     }
 
     fn initialize_center_indices(&self, codes: &[u8], rows: usize) -> Result<Vec<usize>> {
+        match self.init_method {
+            InitMethod::FarthestFirst => self.initialize_farthest_first_indices(codes, rows),
+            InitMethod::KMeansPlusPlus => self.initialize_kmeans_plus_plus_indices(codes, rows),
+            InitMethod::Random => self.initialize_random_indices(rows),
+        }
+    }
+
+    fn initialize_random_indices(&self, rows: usize) -> Result<Vec<usize>> {
+        let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
+        let mut candidate_indices: Vec<usize> = (0..rows).collect();
+        candidate_indices.shuffle(&mut rng);
+        Ok(candidate_indices.into_iter().take(self.k).collect())
+    }
+
+    fn initialize_farthest_first_indices(&self, codes: &[u8], rows: usize) -> Result<Vec<usize>> {
         let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
         let mut candidate_indices: Vec<usize> = (0..rows).collect();
         candidate_indices.shuffle(&mut rng);
@@ -494,6 +603,41 @@ impl PqKMeans {
                     left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(row_idx, _)| row_idx)
+                .ok_or_else(|| invalid_argument("failed to choose an initial cluster center"))?;
+            selected.push(next);
+            min_distances[next] = -1.0;
+            let center_lookup =
+                self.build_center_lookup(row_slice(codes, next, self.num_subquantizers));
+            self.update_min_distances(codes, &center_lookup, &mut min_distances);
+        }
+
+        Ok(selected)
+    }
+
+    fn initialize_kmeans_plus_plus_indices(&self, codes: &[u8], rows: usize) -> Result<Vec<usize>> {
+        let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
+        let mut candidate_indices: Vec<usize> = (0..rows).collect();
+        candidate_indices.shuffle(&mut rng);
+
+        let first = candidate_indices[0];
+        let mut selected = vec![first];
+        let mut min_distances = vec![f32::INFINITY; rows];
+        min_distances[first] = -1.0;
+
+        let first_lookup =
+            self.build_center_lookup(row_slice(codes, first, self.num_subquantizers));
+        self.update_min_distances(codes, &first_lookup, &mut min_distances);
+        for _ in 1..self.k {
+            let next = choose_weighted_distance_index(&mut rng, &min_distances)
+                .or_else(|| {
+                    min_distances
+                        .iter()
+                        .enumerate()
+                        .max_by(|(_, left), (_, right)| {
+                            left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map(|(row_idx, _)| row_idx)
+                })
                 .ok_or_else(|| invalid_argument("failed to choose an initial cluster center"))?;
             selected.push(next);
             min_distances[next] = -1.0;
@@ -634,48 +778,59 @@ impl PqKMeans {
         let update_start = profile.enabled.then(Instant::now);
         let mut centers = previous_centers.to_owned();
         let mut cluster_sizes = vec![0usize; self.k];
-        for &label in labels {
-            cluster_sizes[label] += 1;
-        }
-
         let count_start = profile.enabled.then(Instant::now);
-        let counts_stride = self.num_subquantizers * self.codebook_size;
-        let mut counts = vec![0u32; self.k * counts_stride];
-        for (row_idx, &cluster) in labels.iter().enumerate() {
-            let row = row_slice(code_slice, row_idx, self.num_subquantizers);
-            let cluster_offset = cluster * counts_stride;
-            for (subspace, &code) in row.iter().enumerate() {
-                let offset = cluster_offset + subspace * self.codebook_size + code as usize;
-                counts[offset] += 1;
-            }
+        let mut cluster_rows = vec![Vec::<usize>::new(); self.k];
+        for (row_idx, &label) in labels.iter().enumerate() {
+            cluster_sizes[label] += 1;
+            cluster_rows[label].push(row_idx);
         }
         if let Some(start) = count_start {
             FitProfile::add_duration(&mut profile.update_counts_seconds, start);
         }
 
         let vote_start = profile.enabled.then(Instant::now);
-        let mut scores = vec![0.0f32; self.codebook_size];
-        for subspace in 0..self.num_subquantizers {
-            let distance_offset = subspace * self.codebook_size * self.codebook_size;
-            for cluster in 0..self.k {
-                if cluster_sizes[cluster] == 0 {
-                    continue;
-                }
-                scores.fill(0.0);
-                let count_offset = cluster * counts_stride + subspace * self.codebook_size;
-                let count_row = &counts[count_offset..count_offset + self.codebook_size];
-                for (query_code, &count) in count_row.iter().enumerate() {
-                    if count == 0 {
-                        continue;
-                    }
-                    let row_start = distance_offset + query_code * self.codebook_size;
-                    let distance_row =
-                        &self.codeword_distances[row_start..row_start + self.codebook_size];
-                    scaled_add_assign(&mut scores, distance_row, count as f32);
+        let counts_stride = self.num_subquantizers * self.codebook_size;
+        let updated_rows: Vec<Option<Vec<u8>>> = cluster_rows
+            .par_iter()
+            .map(|rows| {
+                if rows.is_empty() {
+                    return None;
                 }
 
-                let (best_code, _) = argmin_slice(&scores);
-                centers[[cluster, subspace]] = best_code as u8;
+                let mut counts = vec![0u32; counts_stride];
+                for &row_idx in rows {
+                    let row = row_slice(code_slice, row_idx, self.num_subquantizers);
+                    for (subspace, &code) in row.iter().enumerate() {
+                        counts[subspace * self.codebook_size + code as usize] += 1;
+                    }
+                }
+
+                let mut center_row = vec![0u8; self.num_subquantizers];
+                let mut scores = vec![0.0f32; self.codebook_size];
+                for subspace in 0..self.num_subquantizers {
+                    scores.fill(0.0);
+                    let count_offset = subspace * self.codebook_size;
+                    let count_row = &counts[count_offset..count_offset + self.codebook_size];
+                    let distance_offset = subspace * self.codebook_size * self.codebook_size;
+                    for (query_code, &count) in count_row.iter().enumerate() {
+                        if count == 0 {
+                            continue;
+                        }
+                        let row_start = distance_offset + query_code * self.codebook_size;
+                        let distance_row =
+                            &self.codeword_distances[row_start..row_start + self.codebook_size];
+                        scaled_add_assign(&mut scores, distance_row, count as f32);
+                    }
+
+                    let (best_code, _) = argmin_slice(&scores);
+                    center_row[subspace] = best_code as u8;
+                }
+                Some(center_row)
+            })
+            .collect();
+        for (cluster, maybe_row) in updated_rows.into_iter().enumerate() {
+            if let Some(row) = maybe_row {
+                centers.row_mut(cluster).assign(&ArrayView1::from(&row));
             }
         }
         if let Some(start) = vote_start {
@@ -712,6 +867,33 @@ impl PqKMeans {
         }
 
         Ok(centers)
+    }
+
+    fn early_stopping_reached(&self) -> bool {
+        if !self.early_stopping {
+            return false;
+        }
+        let history = &self.inertia_history;
+        if history.len() < EARLY_STOPPING_MIN_ITERATIONS + EARLY_STOPPING_PATIENCE {
+            return false;
+        }
+        let start = history.len() - EARLY_STOPPING_PATIENCE;
+        for index in start..history.len() {
+            let previous = history[index - 1];
+            let current = history[index];
+            if !previous.is_finite() || !current.is_finite() {
+                return false;
+            }
+            let improvement = previous - current;
+            if improvement < 0.0 {
+                return false;
+            }
+            let relative = improvement / previous.abs().max(f64::EPSILON);
+            if relative > EARLY_STOPPING_RELATIVE_TOLERANCE {
+                return false;
+            }
+        }
+        true
     }
 
     fn decode_center_indices_to_pq(&self, codes: &[u8], indices: &[usize]) -> Result<Array2<f32>> {
@@ -1206,6 +1388,35 @@ fn decode_code_to_pq_slice(
         target[target_offset..target_offset + subdim]
             .copy_from_slice(&codewords[source_offset..source_offset + subdim]);
     }
+}
+
+fn choose_weighted_distance_index(rng: &mut ChaCha8Rng, distances: &[f32]) -> Option<usize> {
+    let total = distances
+        .iter()
+        .filter(|&&distance| distance.is_finite() && distance > 0.0)
+        .map(|&distance| distance as f64)
+        .sum::<f64>();
+    if total <= f64::EPSILON {
+        return None;
+    }
+
+    let mut target = rng.random_range(0.0..total);
+    for (row_idx, &distance) in distances.iter().enumerate() {
+        if !distance.is_finite() || distance <= 0.0 {
+            continue;
+        }
+        target -= distance as f64;
+        if target <= 0.0 {
+            return Some(row_idx);
+        }
+    }
+    distances
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(row_idx, &distance)| {
+            (distance.is_finite() && distance > 0.0).then_some(row_idx)
+        })
 }
 
 fn select_farthest_rows(distances: &[f32], count: usize) -> Vec<usize> {

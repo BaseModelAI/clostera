@@ -126,14 +126,16 @@ def cleanup_memmap_array(array: np.ndarray | None, path: Path | None) -> None:
 
 def variant_config(variant: str) -> dict[str, Any]:
     if variant in {"clostera-fastest", "fastest+speed-wins"}:
-        return {"opq_iterations": 0, "quality_mode": "compressed", "top_l": 1}
+        return {"opq_iterations": 0, "quality_mode": "compressed", "top_l": 1, "nredo": 1}
     if variant == "clostera-quality":
-        return {"opq_iterations": None, "quality_mode": "compressed", "top_l": 1}
-    if variant in {"quality-adc", "quality+adc", "quality+adc+nredo"}:
-        return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1}
+        return {"opq_iterations": None, "quality_mode": "compressed", "top_l": 1, "nredo": 1}
+    if variant in {"quality-adc", "quality+adc"}:
+        return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1, "nredo": 1}
+    if variant == "quality+adc+nredo":
+        return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1, "nredo": 4}
     for prefix in ("quality-hybrid-L", "quality+hybrid-L"):
         if variant.startswith(prefix):
-            return {"opq_iterations": None, "quality_mode": "hybrid", "top_l": int(variant.removeprefix(prefix))}
+            return {"opq_iterations": None, "quality_mode": "hybrid", "top_l": int(variant.removeprefix(prefix)), "nredo": 1}
     raise ValueError(f"unknown variant {variant!r}")
 
 
@@ -218,6 +220,7 @@ def build_runner(
     variant_opq_iterations = opq_iterations if config["opq_iterations"] is None else int(config["opq_iterations"])
     quality_mode = str(config["quality_mode"])
     top_l = int(config["top_l"])
+    nredo = int(config["nredo"])
 
     def run() -> dict[str, Any]:
         encoder = clostera.PQEncoder(
@@ -245,6 +248,7 @@ def build_runner(
                 seed=seed,
                 quality_mode=quality_mode,
                 refine_exact_top_l=top_l,
+                nredo=nredo,
             )
             raw_vectors = np.ascontiguousarray(vectors, dtype=np.float32) if quality_mode == "hybrid" else None
             clusterer._prepare_core_for_fit(codes)
@@ -260,6 +264,7 @@ def build_runner(
                 "variant": variant,
                 "quality_mode": quality_mode,
                 "refine_exact_top_l": top_l,
+                "nredo": nredo,
                 "k": int(k),
                 "pq_fit_seconds": float(pq_fit_seconds),
                 "encode_seconds": float(encode_seconds),

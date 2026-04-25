@@ -1,4 +1,4 @@
-use _clostera::{PqKMeans, ProductQuantizer};
+use _clostera::{InitMethod, PqKMeans, ProductQuantizer};
 use ndarray::{Array2, ArrayView2};
 use rand::{SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
@@ -163,6 +163,68 @@ fn hybrid_top_l_one_matches_adc_top_one_for_fixed_centers() {
         .predict_hybrid(codes.view(), vectors.view(), 1)
         .unwrap();
     assert_eq!(hybrid, adc);
+}
+
+#[test]
+fn pqkmeans_supports_configurable_initialization_methods() {
+    let (vectors, _) = synthetic_vectors(29, 4, 32, 16);
+    let mut encoder = ProductQuantizer::new(4, 16, 5, 29, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+
+    for init_method in [
+        InitMethod::FarthestFirst,
+        InitMethod::KMeansPlusPlus,
+        InitMethod::Random,
+    ] {
+        let mut clusterer = PqKMeans::new_with_options(
+            encoder.codewords().unwrap().to_owned(),
+            None,
+            4,
+            5,
+            29,
+            false,
+            1 << 26,
+            init_method,
+            false,
+        )
+        .unwrap();
+        clusterer.fit(codes.view()).unwrap();
+        assert_eq!(clusterer.labels().len(), codes.nrows());
+        assert_eq!(clusterer.cluster_centers().unwrap().dim(), (4, 4));
+    }
+}
+
+#[test]
+fn pqkmeans_conservative_early_stopping_shortens_stable_runs() {
+    let codewords = ndarray::Array3::from_shape_vec(
+        (2, 4, 1),
+        vec![0.0, 10.0, 20.0, 30.0, 0.0, 10.0, 20.0, 30.0],
+    )
+    .unwrap();
+    let mut code_data = Vec::new();
+    for _ in 0..64 {
+        code_data.extend_from_slice(&[0, 0]);
+        code_data.extend_from_slice(&[3, 3]);
+    }
+    let codes = Array2::from_shape_vec((128, 2), code_data).unwrap();
+
+    let mut clusterer = PqKMeans::new_with_options(
+        codewords,
+        None,
+        2,
+        20,
+        31,
+        false,
+        1 << 20,
+        InitMethod::FarthestFirst,
+        true,
+    )
+    .unwrap();
+    clusterer.fit(codes.view()).unwrap();
+
+    assert!(clusterer.inertia_history().len() < 20);
+    assert!(clusterer.inertia_history().len() >= 5);
 }
 
 fn majority_purity(predicted: &[usize], truth: &[usize], clusters: usize) -> f32 {

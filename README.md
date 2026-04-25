@@ -471,13 +471,19 @@ In the API tables below, `PathLike` means a plain path string or a `pathlib.Path
 | `seed` | `int` | `0` | Deterministic seed. |
 | `opq_iterations` | `int` | `3` | OPQ refinement steps used on the default quality-first path. When `fastest=True`, the current code always uses plain PQ and ignores this setting. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
-| `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
+| `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
 | `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
 | `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
 | `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
+| `quality_mode` | `str` | `"auto"` | Clustering objective path: `"compressed"`, `"adc"`, `"hybrid"`, or `"auto"`. |
+| `refine_exact_top_l` | `int` | `4` | Number of ADC shortlist candidates rescored exactly in hybrid mode. |
+| `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
+| `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
+| `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
+| `metric` | `str` | `"sqeuclidean"` | Distance metric. Only squared Euclidean is currently implemented. |
 
 ### `Clusterer.fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, `predict(...)`
 
@@ -559,13 +565,19 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `iterations` | `int` | `20` | Number of clustering update rounds. |
 | `seed` | `int` | `0` | Deterministic seed for cluster-center initialization. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
-| `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
+| `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
 | `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
 | `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
 | `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
+| `quality_mode` | `str` | `"compressed"` | Clustering objective path: `"compressed"`, `"adc"`, `"hybrid"`, or `"auto"`. |
+| `refine_exact_top_l` | `int` | `4` | Number of ADC shortlist candidates rescored exactly in hybrid mode. |
+| `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
+| `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
+| `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
+| `metric` | `str` | `"sqeuclidean"` | Distance metric. Only squared Euclidean is currently implemented. |
 
 ### `OPQMeans`
 
@@ -582,13 +594,19 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables Rust-side automatic number-of-clusters selection over candidate values in PQ code space. |
 | `iterations` | `int` | `20` | Number of clustering update rounds. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
-| `lookup_table_bytes` | `int` | `1 << 30` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
+| `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
 | `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
 | `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
 | `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
 | `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
 | `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
+| `quality_mode` | `str` | `"auto"` | Clustering objective path: `"compressed"`, `"adc"`, `"hybrid"`, or `"auto"`. |
+| `refine_exact_top_l` | `int` | `4` | Number of ADC shortlist candidates rescored exactly in hybrid mode. |
+| `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
+| `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
+| `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
+| `metric` | `str` | `"sqeuclidean"` | Distance metric. Only squared Euclidean is currently implemented. |
 
 `OPQMeans` uses the same runtime method signatures as `PQKMeans`: `fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, and `predict(...)`.
 

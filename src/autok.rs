@@ -109,64 +109,82 @@ pub fn analyze_k_candidates(
     let codeword_distances =
         std::sync::Arc::<[f32]>::from(compute_codeword_distances(codewords.view()));
 
-    let mut inertia = Vec::with_capacity(candidate_ks.len());
-    let mut bic = Vec::with_capacity(candidate_ks.len());
-    let mut davies_bouldin = Vec::with_capacity(candidate_ks.len());
-    let mut centroid_silhouette = Vec::with_capacity(candidate_ks.len());
-    let mut min_cluster_size = Vec::with_capacity(candidate_ks.len());
-    let mut max_cluster_size = Vec::with_capacity(candidate_ks.len());
-
-    for (offset, &k) in candidate_ks.iter().enumerate() {
-        let mut clusterer = PqKMeans::with_codeword_distances(
-            codewords.clone(),
-            std::sync::Arc::clone(&codeword_distances),
-            None,
-            k,
-            iterations,
-            seed.wrapping_add(offset as u64),
-            verbose,
-            lookup_table_bytes,
-        )?;
-        clusterer.fit(sampled_codes.view())?;
-
-        let centers = clusterer.cluster_centers()?.to_owned();
-        let summary = summarize_assignments(
-            sampled_codes.view(),
-            centers.view(),
-            &codeword_distances,
-            codewords.dim().0,
-            codewords.dim().1,
-        )?;
-        let sizes = cluster_sizes(&summary.labels, k);
-
-        let total_sse = summary
-            .best_distances
-            .iter()
-            .map(|&value| value as f64)
-            .sum::<f64>();
-        inertia.push(total_sse / sample_size as f64);
-        bic.push(compute_bic(
-            total_sse,
-            sample_size,
-            k,
-            codewords.dim().0 * codewords.dim().2,
-        ));
-        davies_bouldin.push(compute_davies_bouldin(
-            centers.view(),
-            &summary.labels,
-            &sizes,
-            &summary.best_distances,
-            &codeword_distances,
-            codewords.dim().0,
-            codewords.dim().1,
-        ));
-        centroid_silhouette.push(compute_centroid_silhouette(
-            &summary.best_distances,
-            &summary.second_best_distances,
-        ));
-        min_cluster_size.push(sizes.iter().copied().min().unwrap_or(0));
-        max_cluster_size.push(sizes.iter().copied().max().unwrap_or(0));
+    struct CandidateMetrics {
+        offset: usize,
+        inertia: f64,
+        bic: f64,
+        davies_bouldin: f64,
+        centroid_silhouette: f64,
+        min_cluster_size: usize,
+        max_cluster_size: usize,
     }
+
+    let mut metrics = candidate_ks
+        .par_iter()
+        .enumerate()
+        .map(|(offset, &k)| -> Result<CandidateMetrics> {
+            let mut clusterer = PqKMeans::with_codeword_distances(
+                codewords.clone(),
+                std::sync::Arc::clone(&codeword_distances),
+                None,
+                k,
+                iterations,
+                seed.wrapping_add(offset as u64),
+                verbose,
+                lookup_table_bytes,
+            )?;
+            clusterer.fit(sampled_codes.view())?;
+
+            let centers = clusterer.cluster_centers()?.to_owned();
+            let summary = summarize_assignments(
+                sampled_codes.view(),
+                centers.view(),
+                &codeword_distances,
+                codewords.dim().0,
+                codewords.dim().1,
+            )?;
+            let sizes = cluster_sizes(&summary.labels, k);
+
+            let total_sse = summary
+                .best_distances
+                .iter()
+                .map(|&value| value as f64)
+                .sum::<f64>();
+            Ok(CandidateMetrics {
+                offset,
+                inertia: total_sse / sample_size as f64,
+                bic: compute_bic(
+                    total_sse,
+                    sample_size,
+                    k,
+                    codewords.dim().0 * codewords.dim().2,
+                ),
+                davies_bouldin: compute_davies_bouldin(
+                    centers.view(),
+                    &summary.labels,
+                    &sizes,
+                    &summary.best_distances,
+                    &codeword_distances,
+                    codewords.dim().0,
+                    codewords.dim().1,
+                ),
+                centroid_silhouette: compute_centroid_silhouette(
+                    &summary.best_distances,
+                    &summary.second_best_distances,
+                ),
+                min_cluster_size: sizes.iter().copied().min().unwrap_or(0),
+                max_cluster_size: sizes.iter().copied().max().unwrap_or(0),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    metrics.sort_unstable_by_key(|row| row.offset);
+
+    let inertia: Vec<f64> = metrics.iter().map(|row| row.inertia).collect();
+    let bic: Vec<f64> = metrics.iter().map(|row| row.bic).collect();
+    let davies_bouldin: Vec<f64> = metrics.iter().map(|row| row.davies_bouldin).collect();
+    let centroid_silhouette: Vec<f64> = metrics.iter().map(|row| row.centroid_silhouette).collect();
+    let min_cluster_size: Vec<usize> = metrics.iter().map(|row| row.min_cluster_size).collect();
+    let max_cluster_size: Vec<usize> = metrics.iter().map(|row| row.max_cluster_size).collect();
 
     let elbow = compute_elbow_scores(&candidate_ks, &inertia);
 

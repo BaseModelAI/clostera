@@ -181,6 +181,32 @@ def test_pqkmeans_adc_mode_keeps_codes_only_workflow() -> None:
     assert clusterer.dense_centers_.shape == (4, 32)
 
 
+def test_pqkmeans_nredo_kmeanspp_and_early_stopping_round_trip() -> None:
+    vectors, truth = synthetic_vectors(seed=57, clusters=4, points_per_cluster=128, dim=32)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=57)
+    encoder.fit(vectors)
+    codes = encoder.transform(vectors)
+
+    clusterer = clostera.PQKMeans(
+        encoder=encoder,
+        k=4,
+        iterations=10,
+        seed=57,
+        quality_mode="adc",
+        init="kmeans++",
+        nredo=2,
+        early_stopping=True,
+    )
+    predicted = clusterer.fit_predict(codes)
+
+    assert adjusted_rand_score(truth, predicted) > 0.9
+    assert clusterer.fitted_quality_mode_ == "adc"
+    assert 0 < len(clusterer.inertia_history_) <= 10
+
+    restored = pickle.loads(pickle.dumps(clusterer))
+    np.testing.assert_array_equal(restored.predict(codes), clusterer.predict(codes))
+
+
 def test_opq_encoder_defaults_to_three_iterations() -> None:
     vectors = mixed_vectors(seed=23, clusters=5, points_per_cluster=96, dim=64, block_size=8, noise=0.06)
     encoder = clostera.OPQEncoder(num_subquantizers=8, codebook_size=16, iterations=8, seed=23)

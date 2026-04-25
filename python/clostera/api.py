@@ -23,6 +23,10 @@ from ._io import (
     sample_array_rows,
     sample_parquet_rows,
 )
+
+DEFAULT_LOOKUP_TABLE_BYTES = 64 << 20
+
+
 def _load_dev_extension() -> None:
     package_root = Path(__file__).resolve().parents[2]
     candidates = [
@@ -108,10 +112,16 @@ def _validate_metric(value: str) -> str:
 
 def _validate_init(value: str) -> str:
     normalized = str(value).lower().replace("_", "-")
-    aliases = {"kmeans++": "pq-kmeans++", "pq-kmeans-plus-plus": "pq-kmeans++"}
+    aliases = {
+        "farthest": "farthest-first",
+        "deterministic": "farthest-first",
+        "k-means++": "kmeans++",
+        "pq-kmeans++": "kmeans++",
+        "pq-kmeans-plus-plus": "kmeans++",
+    }
     normalized = aliases.get(normalized, normalized)
-    if normalized not in {"pq-kmeans++"}:
-        raise ValueError("only init='pq-kmeans++' is currently supported")
+    if normalized not in {"farthest-first", "kmeans++", "random"}:
+        raise ValueError("init must be one of 'farthest_first', 'kmeans++', or 'random'")
     return normalized
 
 
@@ -578,7 +588,7 @@ class PQKMeans:
         iterations: int = 20,
         seed: int = 0,
         verbose: bool = False,
-        lookup_table_bytes: int = 1 << 30,
+        lookup_table_bytes: int = DEFAULT_LOOKUP_TABLE_BYTES,
         auto_k_method: str = "centroid_silhouette",
         auto_k_candidates: list[int] | tuple[int, ...] | np.ndarray | None = None,
         auto_k_min: int = 2,
@@ -587,7 +597,7 @@ class PQKMeans:
         auto_k_sample_rows: int = 16_384,
         quality_mode: str = "compressed",
         refine_exact_top_l: int = 4,
-        init: str = "pq-kmeans++",
+        init: str = "farthest_first",
         nredo: int = 1,
         early_stopping: bool = False,
         metric: str = "sqeuclidean",
@@ -610,8 +620,8 @@ class PQKMeans:
             raise ValueError("refine_exact_top_l must be greater than zero")
         self._init = _validate_init(init)
         self._nredo = int(nredo)
-        if self._nredo != 1:
-            raise ValueError("only nredo=1 is currently supported")
+        if self._nredo <= 0:
+            raise ValueError("nredo must be greater than zero")
         self._early_stopping = bool(early_stopping)
         self._metric = _validate_metric(metric)
         self._fitted_quality_mode: str | None = None
@@ -847,7 +857,7 @@ class PQKMeans:
         self._quality_mode = _validate_quality_mode(state.get("quality_mode", "compressed"))
         self._fitted_quality_mode = state.get("fitted_quality_mode")
         self._refine_exact_top_l = int(state.get("refine_exact_top_l", 4))
-        self._init = _validate_init(state.get("init", "pq-kmeans++"))
+        self._init = _validate_init(state.get("init", "farthest_first"))
         self._nredo = int(state.get("nredo", 1))
         self._early_stopping = bool(state.get("early_stopping", False))
         self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
@@ -954,7 +964,31 @@ class PQKMeans:
 
     def _fit_core(self, codes: np.ndarray, raw_vectors: np.ndarray | None) -> None:
         mode = self._resolve_quality_mode_for_fit(raw_vectors)
-        core = self._require_core()
+        if self._nredo == 1:
+            core = self._require_core()
+            self._fit_core_once(core, mode, codes, raw_vectors)
+            self._fitted_quality_mode = mode
+            return
+
+        best_core: _RustPQKMeans | None = None
+        best_objective = float("inf")
+        for redo in range(self._nredo):
+            core = self._make_core(self._require_selected_k(), seed=self._seed + redo)
+            self._fit_core_once(core, mode, codes, raw_vectors)
+            objective = self._final_objective(core)
+            if best_core is None or objective < best_objective:
+                best_objective = objective
+                best_core = core
+        self._core = best_core
+        self._fitted_quality_mode = mode
+
+    def _fit_core_once(
+        self,
+        core: _RustPQKMeans,
+        mode: str,
+        codes: np.ndarray,
+        raw_vectors: np.ndarray | None,
+    ) -> None:
         if mode == "compressed":
             core.fit(codes)
         elif mode == "adc":
@@ -965,11 +999,39 @@ class PQKMeans:
             core.fit_hybrid(codes, raw_vectors, self._refine_exact_top_l)
         else:  # pragma: no cover - guarded by validation
             raise ValueError(f"unsupported quality_mode {mode!r}")
-        self._fitted_quality_mode = mode
 
     def _fit_predict_core(self, codes: np.ndarray, raw_vectors: np.ndarray | None) -> np.ndarray:
         mode = self._resolve_quality_mode_for_fit(raw_vectors)
-        core = self._require_core()
+        if self._nredo == 1:
+            core = self._require_core()
+            labels = self._fit_predict_core_once(core, mode, codes, raw_vectors)
+            self._fitted_quality_mode = mode
+            return labels
+
+        best_core: _RustPQKMeans | None = None
+        best_labels: np.ndarray | None = None
+        best_objective = float("inf")
+        for redo in range(self._nredo):
+            core = self._make_core(self._require_selected_k(), seed=self._seed + redo)
+            labels = self._fit_predict_core_once(core, mode, codes, raw_vectors)
+            objective = self._final_objective(core)
+            if best_core is None or objective < best_objective:
+                best_objective = objective
+                best_core = core
+                best_labels = labels
+        self._core = best_core
+        self._fitted_quality_mode = mode
+        if best_labels is None:  # pragma: no cover - nredo validation prevents this
+            raise ValueError("nredo must be greater than zero")
+        return best_labels
+
+    def _fit_predict_core_once(
+        self,
+        core: _RustPQKMeans,
+        mode: str,
+        codes: np.ndarray,
+        raw_vectors: np.ndarray | None,
+    ) -> np.ndarray:
         if mode == "compressed":
             labels = core.fit_predict(codes)
         elif mode == "adc":
@@ -980,7 +1042,6 @@ class PQKMeans:
             labels = core.fit_predict_hybrid(codes, raw_vectors, self._refine_exact_top_l)
         else:  # pragma: no cover - guarded by validation
             raise ValueError(f"unsupported quality_mode {mode!r}")
-        self._fitted_quality_mode = mode
         return labels
 
     def _coerce_codes_with_optional_tempfile(
@@ -1044,21 +1105,35 @@ class PQKMeans:
             max_ram_bytes=max_ram_bytes,
         )
 
-    def _make_core(self, k: int) -> _RustPQKMeans:
+    def _make_core(self, k: int, *, seed: int | None = None) -> _RustPQKMeans:
         return _RustPQKMeans(
             np.ascontiguousarray(self.encoder.codewords, dtype=np.float32),
             int(k),
             self._iterations,
-            self._seed,
+            self._seed if seed is None else int(seed),
             self._verbose,
             self._lookup_table_bytes,
             None if self.encoder.rotation is None else np.ascontiguousarray(self.encoder.rotation, dtype=np.float32),
+            self._init,
+            self._early_stopping,
         )
 
     def _require_core(self) -> _RustPQKMeans:
         if self._core is None:
             raise ValueError("cluster centers are not initialized; call fit before predict or model inspection")
         return self._core
+
+    def _require_selected_k(self) -> int:
+        if self._selected_k is None:
+            raise ValueError("k has not been selected")
+        return self._selected_k
+
+    @staticmethod
+    def _final_objective(core: _RustPQKMeans) -> float:
+        history = core.inertia_history
+        if len(history) == 0:
+            return float("inf")
+        return float(history[-1])
 
     def _prepare_core_for_fit(self, codes: np.ndarray) -> None:
         if self._requested_k is not None:
@@ -1116,7 +1191,7 @@ class OPQMeans(PQKMeans):
         k: int | None = None,
         iterations: int = 20,
         verbose: bool = False,
-        lookup_table_bytes: int = 1 << 30,
+        lookup_table_bytes: int = DEFAULT_LOOKUP_TABLE_BYTES,
         auto_k_method: str = "centroid_silhouette",
         auto_k_candidates: list[int] | tuple[int, ...] | np.ndarray | None = None,
         auto_k_min: int = 2,
@@ -1125,7 +1200,7 @@ class OPQMeans(PQKMeans):
         auto_k_sample_rows: int = 16_384,
         quality_mode: str = "auto",
         refine_exact_top_l: int = 4,
-        init: str = "pq-kmeans++",
+        init: str = "farthest_first",
         nredo: int = 1,
         early_stopping: bool = False,
         metric: str = "sqeuclidean",
@@ -1255,7 +1330,7 @@ class Clusterer:
         seed: int = 0,
         opq_iterations: int = 3,
         verbose: bool = False,
-        lookup_table_bytes: int = 1 << 30,
+        lookup_table_bytes: int = DEFAULT_LOOKUP_TABLE_BYTES,
         auto_k_method: str = "centroid_silhouette",
         auto_k_candidates: list[int] | tuple[int, ...] | np.ndarray | None = None,
         auto_k_min: int = 2,
@@ -1264,7 +1339,7 @@ class Clusterer:
         auto_k_sample_rows: int = 16_384,
         quality_mode: str = "auto",
         refine_exact_top_l: int = 4,
-        init: str = "pq-kmeans++",
+        init: str = "farthest_first",
         nredo: int = 1,
         early_stopping: bool = False,
         metric: str = "sqeuclidean",
@@ -1291,8 +1366,8 @@ class Clusterer:
             raise ValueError("refine_exact_top_l must be greater than zero")
         self._init = _validate_init(init)
         self._nredo = int(nredo)
-        if self._nredo != 1:
-            raise ValueError("only nredo=1 is currently supported")
+        if self._nredo <= 0:
+            raise ValueError("nredo must be greater than zero")
         self._early_stopping = bool(early_stopping)
         self._metric = _validate_metric(metric)
         self._clusterer: PQKMeans | OPQMeans | None = None
@@ -1490,7 +1565,7 @@ class Clusterer:
         self._auto_k_sample_rows = state["auto_k_sample_rows"]
         self._quality_mode = _validate_quality_mode(state.get("quality_mode", "auto"))
         self._refine_exact_top_l = int(state.get("refine_exact_top_l", 4))
-        self._init = _validate_init(state.get("init", "pq-kmeans++"))
+        self._init = _validate_init(state.get("init", "farthest_first"))
         self._nredo = int(state.get("nredo", 1))
         self._early_stopping = bool(state.get("early_stopping", False))
         self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
