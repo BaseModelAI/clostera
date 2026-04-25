@@ -1,5 +1,5 @@
 use _clostera::{PqKMeans, ProductQuantizer};
-use ndarray::Array2;
+use ndarray::{Array2, ArrayView2};
 use rand::{SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 
@@ -86,6 +86,85 @@ fn pqkmeans_recovers_cluster_structure() {
     assert_eq!(clusterer.cluster_centers().unwrap().dim(), (4, 6));
 }
 
+#[test]
+fn dense_adc_path_exposes_dense_and_encoded_centers() {
+    let (vectors, truth) = synthetic_vectors(13, 4, 48, 24);
+    let mut encoder = ProductQuantizer::new(6, 16, 6, 13, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+
+    let mut clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        4,
+        6,
+        13,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    clusterer.fit_adc(codes.view()).unwrap();
+
+    assert_eq!(clusterer.cluster_centers().unwrap().dim(), (4, 6));
+    assert_eq!(clusterer.dense_cluster_centers().unwrap().dim(), (4, 24));
+    let labels = clusterer.predict_adc(codes.view()).unwrap();
+    assert_eq!(labels, clusterer.labels());
+    assert!(majority_purity(&labels, &truth, 4) > 0.95);
+}
+
+#[test]
+fn hybrid_top_l_k_matches_bruteforce_dense_assignment_for_fixed_centers() {
+    let (vectors, _) = synthetic_vectors(17, 4, 32, 16);
+    let mut encoder = ProductQuantizer::new(4, 16, 6, 17, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let centers = seeded_dense_centers(vectors.view(), 4, 32);
+
+    let mut clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        4,
+        6,
+        17,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    clusterer
+        .set_dense_cluster_centers(centers.clone())
+        .unwrap();
+
+    let actual = clusterer
+        .predict_hybrid(codes.view(), vectors.view(), 4)
+        .unwrap();
+    let expected = brute_force_dense_labels(vectors.view(), centers.view());
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn hybrid_top_l_one_matches_adc_top_one_for_fixed_centers() {
+    let (vectors, _) = synthetic_vectors(23, 5, 32, 20);
+    let mut encoder = ProductQuantizer::new(5, 16, 6, 23, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let centers = seeded_dense_centers(vectors.view(), 5, 32);
+
+    let mut clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        5,
+        6,
+        23,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    clusterer.set_dense_cluster_centers(centers).unwrap();
+
+    let adc = clusterer.predict_adc(codes.view()).unwrap();
+    let hybrid = clusterer
+        .predict_hybrid(codes.view(), vectors.view(), 1)
+        .unwrap();
+    assert_eq!(hybrid, adc);
+}
+
 fn majority_purity(predicted: &[usize], truth: &[usize], clusters: usize) -> f32 {
     let mut counts = vec![vec![0usize; clusters]; clusters];
     for (&predicted_label, &truth_label) in predicted.iter().zip(truth.iter()) {
@@ -96,6 +175,48 @@ fn majority_purity(predicted: &[usize], truth: &[usize], clusters: usize) -> f32
         .map(|row| row.into_iter().max().unwrap_or(0))
         .sum();
     correct as f32 / truth.len() as f32
+}
+
+fn seeded_dense_centers(
+    vectors: ArrayView2<'_, f32>,
+    clusters: usize,
+    points_per_cluster: usize,
+) -> Array2<f32> {
+    let mut centers = Array2::<f32>::zeros((clusters, vectors.ncols()));
+    for cluster in 0..clusters {
+        centers
+            .row_mut(cluster)
+            .assign(&vectors.row(cluster * points_per_cluster));
+    }
+    centers
+}
+
+fn brute_force_dense_labels(
+    vectors: ArrayView2<'_, f32>,
+    centers: ArrayView2<'_, f32>,
+) -> Vec<usize> {
+    vectors
+        .outer_iter()
+        .map(|row| {
+            let mut best_cluster = 0usize;
+            let mut best_distance = f32::INFINITY;
+            for (cluster, center) in centers.outer_iter().enumerate() {
+                let distance = row
+                    .iter()
+                    .zip(center.iter())
+                    .map(|(left, right)| {
+                        let diff = left - right;
+                        diff * diff
+                    })
+                    .sum::<f32>();
+                if distance < best_distance {
+                    best_distance = distance;
+                    best_cluster = cluster;
+                }
+            }
+            best_cluster
+        })
+        .collect()
 }
 
 #[test]

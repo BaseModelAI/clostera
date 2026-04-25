@@ -9,8 +9,8 @@ use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
 use crate::error::{Result, invalid_argument};
-use crate::math::argmin_slice;
-use crate::simd::{scaled_add_assign, select_lookup_min};
+use crate::math::{apply_rotation, argmin_slice};
+use crate::simd::{DistanceKernel, scaled_add_assign, select_lookup_min};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DistanceCandidate {
@@ -82,14 +82,18 @@ impl FitProfile {
 pub struct PqKMeans {
     codewords: Array3<f32>,
     codeword_distances: Arc<[f32]>,
+    rotation: Option<Array2<f32>>,
     num_subquantizers: usize,
     codebook_size: usize,
+    dim: usize,
+    subdim: usize,
     k: usize,
     iterations: usize,
     seed: u64,
     verbose: bool,
     lookup_table_bytes: usize,
     cluster_centers: Option<Array2<u8>>,
+    dense_cluster_centers: Option<Array2<f32>>,
     labels: Vec<usize>,
     inertia_history: Vec<f64>,
 }
@@ -107,6 +111,29 @@ impl PqKMeans {
         Self::with_codeword_distances(
             codewords,
             codeword_distances,
+            None,
+            k,
+            iterations,
+            seed,
+            verbose,
+            lookup_table_bytes,
+        )
+    }
+
+    pub fn new_with_rotation(
+        codewords: Array3<f32>,
+        rotation: Option<Array2<f32>>,
+        k: usize,
+        iterations: usize,
+        seed: u64,
+        verbose: bool,
+        lookup_table_bytes: usize,
+    ) -> Result<Self> {
+        let codeword_distances = Arc::<[f32]>::from(compute_codeword_distances(codewords.view()));
+        Self::with_codeword_distances(
+            codewords,
+            codeword_distances,
+            rotation,
             k,
             iterations,
             seed,
@@ -118,6 +145,7 @@ impl PqKMeans {
     pub(crate) fn with_codeword_distances(
         codewords: Array3<f32>,
         codeword_distances: Arc<[f32]>,
+        rotation: Option<Array2<f32>>,
         k: usize,
         iterations: usize,
         seed: u64,
@@ -131,6 +159,13 @@ impl PqKMeans {
         if ks > 256 {
             return Err(invalid_argument("codebook_size above 256 is not supported"));
         }
+        if let Some(rotation_matrix) = rotation.as_ref() {
+            if rotation_matrix.nrows() != m * ds || rotation_matrix.ncols() != m * ds {
+                return Err(invalid_argument(
+                    "rotation must be square and match the codeword dimensionality",
+                ));
+            }
+        }
         if k == 0 {
             return Err(invalid_argument("k must be greater than zero"));
         }
@@ -141,14 +176,18 @@ impl PqKMeans {
         Ok(Self {
             codewords,
             codeword_distances,
+            rotation,
             num_subquantizers: m,
             codebook_size: ks,
+            dim: m * ds,
+            subdim: ds,
             k,
             iterations,
             seed,
             verbose,
             lookup_table_bytes,
             cluster_centers: None,
+            dense_cluster_centers: None,
             labels: Vec::new(),
             inertia_history: Vec::new(),
         })
@@ -194,7 +233,97 @@ impl PqKMeans {
         }
 
         self.cluster_centers = Some(centers);
+        self.dense_cluster_centers = None;
         profile.emit(codes.nrows(), self.k, self.iterations);
+        Ok(())
+    }
+
+    pub fn fit_adc(&mut self, codes: ArrayView2<'_, u8>) -> Result<()> {
+        self.validate_codes(codes)?;
+        if codes.nrows() < self.k {
+            return Err(invalid_argument("number of rows must be at least k"));
+        }
+
+        let codes_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let center_indices = self.initialize_center_indices(codes_slice, codes.nrows())?;
+        let mut centers_pq = self.decode_center_indices_to_pq(codes_slice, &center_indices)?;
+        self.inertia_history.clear();
+
+        for iteration in 0..self.iterations {
+            let (labels, distances) = self.assign_adc(codes, centers_pq.view())?;
+            let inertia =
+                distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
+            self.labels = labels;
+            self.inertia_history.push(inertia);
+
+            if self.verbose {
+                eprintln!("iteration={} adc_inertia={:.6}", iteration, inertia);
+            }
+
+            if iteration + 1 != self.iterations {
+                centers_pq = self.update_dense_centers_from_codes(
+                    codes_slice,
+                    codes.nrows(),
+                    &self.labels,
+                    &distances,
+                    centers_pq.view(),
+                )?;
+            }
+        }
+
+        self.store_dense_centers_from_pq(centers_pq.view())?;
+        Ok(())
+    }
+
+    pub fn fit_hybrid(
+        &mut self,
+        codes: ArrayView2<'_, u8>,
+        vectors: ArrayView2<'_, f32>,
+        refine_exact_top_l: usize,
+    ) -> Result<()> {
+        self.validate_codes(codes)?;
+        self.validate_vectors(vectors, codes.nrows())?;
+        if refine_exact_top_l == 0 {
+            return Err(invalid_argument(
+                "refine_exact_top_l must be greater than zero",
+            ));
+        }
+        if codes.nrows() < self.k {
+            return Err(invalid_argument("number of rows must be at least k"));
+        }
+
+        let codes_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let center_indices = self.initialize_center_indices(codes_slice, codes.nrows())?;
+        let mut centers_raw = self.take_raw_center_rows(vectors, &center_indices)?;
+        self.inertia_history.clear();
+
+        for iteration in 0..self.iterations {
+            let (labels, distances) =
+                self.assign_hybrid(codes, vectors, centers_raw.view(), refine_exact_top_l)?;
+            let inertia =
+                distances.iter().copied().map(f64::from).sum::<f64>() / codes.nrows() as f64;
+            self.labels = labels;
+            self.inertia_history.push(inertia);
+
+            if self.verbose {
+                eprintln!("iteration={} hybrid_inertia={:.6}", iteration, inertia);
+            }
+
+            if iteration + 1 != self.iterations {
+                centers_raw = self.update_dense_centers_from_vectors(
+                    vectors,
+                    &self.labels,
+                    &distances,
+                    centers_raw.view(),
+                )?;
+            }
+        }
+
+        self.store_dense_centers_raw(centers_raw)?;
         Ok(())
     }
 
@@ -209,6 +338,39 @@ impl PqKMeans {
         Ok(labels)
     }
 
+    pub fn predict_adc(&self, codes: ArrayView2<'_, u8>) -> Result<Vec<usize>> {
+        self.validate_codes(codes)?;
+        let centers_raw = self
+            .dense_cluster_centers
+            .as_ref()
+            .ok_or_else(|| invalid_argument("dense cluster centers are not initialized"))?;
+        let centers_pq = self.centers_to_pq_space(centers_raw.view())?;
+        let (labels, _) = self.assign_adc(codes, centers_pq.view())?;
+        Ok(labels)
+    }
+
+    pub fn predict_hybrid(
+        &self,
+        codes: ArrayView2<'_, u8>,
+        vectors: ArrayView2<'_, f32>,
+        refine_exact_top_l: usize,
+    ) -> Result<Vec<usize>> {
+        self.validate_codes(codes)?;
+        self.validate_vectors(vectors, codes.nrows())?;
+        if refine_exact_top_l == 0 {
+            return Err(invalid_argument(
+                "refine_exact_top_l must be greater than zero",
+            ));
+        }
+        let centers_raw = self
+            .dense_cluster_centers
+            .as_ref()
+            .ok_or_else(|| invalid_argument("dense cluster centers are not initialized"))?;
+        let (labels, _) =
+            self.assign_hybrid(codes, vectors, centers_raw.view(), refine_exact_top_l)?;
+        Ok(labels)
+    }
+
     pub fn set_cluster_centers(&mut self, centers: Array2<u8>) -> Result<()> {
         if centers.nrows() != self.k || centers.ncols() != self.num_subquantizers {
             return Err(invalid_argument(
@@ -216,13 +378,29 @@ impl PqKMeans {
             ));
         }
         self.cluster_centers = Some(centers);
+        self.dense_cluster_centers = None;
         Ok(())
+    }
+
+    pub fn set_dense_cluster_centers(&mut self, centers: Array2<f32>) -> Result<()> {
+        if centers.nrows() != self.k || centers.ncols() != self.dim {
+            return Err(invalid_argument(
+                "dense cluster center shape does not match the model",
+            ));
+        }
+        self.store_dense_centers_raw(centers)
     }
 
     pub fn cluster_centers(&self) -> Result<&Array2<u8>> {
         self.cluster_centers
             .as_ref()
             .ok_or_else(|| invalid_argument("cluster centers are not initialized"))
+    }
+
+    pub fn dense_cluster_centers(&self) -> Result<&Array2<f32>> {
+        self.dense_cluster_centers
+            .as_ref()
+            .ok_or_else(|| invalid_argument("dense cluster centers are not initialized"))
     }
 
     pub fn labels(&self) -> &[usize] {
@@ -266,7 +444,36 @@ impl PqKMeans {
         Ok(())
     }
 
+    fn validate_vectors(&self, vectors: ArrayView2<'_, f32>, expected_rows: usize) -> Result<()> {
+        if vectors.nrows() != expected_rows {
+            return Err(invalid_argument(
+                "vector row count must match code row count",
+            ));
+        }
+        if vectors.ncols() != self.dim {
+            return Err(invalid_argument(
+                "vector dimensionality does not match codewords",
+            ));
+        }
+        Ok(())
+    }
+
     fn initialize_centers(&self, codes: &[u8], rows: usize) -> Result<Array2<u8>> {
+        let selected = self.initialize_center_indices(codes, rows)?;
+        let mut centers = Array2::<u8>::zeros((self.k, self.num_subquantizers));
+        for (center_idx, row_idx) in selected.into_iter().enumerate() {
+            centers
+                .row_mut(center_idx)
+                .assign(&ArrayView1::from(row_slice(
+                    codes,
+                    row_idx,
+                    self.num_subquantizers,
+                )));
+        }
+        Ok(centers)
+    }
+
+    fn initialize_center_indices(&self, codes: &[u8], rows: usize) -> Result<Vec<usize>> {
         let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
         let mut candidate_indices: Vec<usize> = (0..rows).collect();
         candidate_indices.shuffle(&mut rng);
@@ -295,17 +502,7 @@ impl PqKMeans {
             self.update_min_distances(codes, &center_lookup, &mut min_distances);
         }
 
-        let mut centers = Array2::<u8>::zeros((self.k, self.num_subquantizers));
-        for (center_idx, row_idx) in selected.into_iter().enumerate() {
-            centers
-                .row_mut(center_idx)
-                .assign(&ArrayView1::from(row_slice(
-                    codes,
-                    row_idx,
-                    self.num_subquantizers,
-                )));
-        }
-        Ok(centers)
+        Ok(selected)
     }
 
     fn build_center_lookup(&self, center: &[u8]) -> Vec<f32> {
@@ -516,9 +713,448 @@ impl PqKMeans {
 
         Ok(centers)
     }
+
+    fn decode_center_indices_to_pq(&self, codes: &[u8], indices: &[usize]) -> Result<Array2<f32>> {
+        let mut centers = Array2::<f32>::zeros((self.k, self.dim));
+        for (center_idx, &row_idx) in indices.iter().enumerate() {
+            let code_row = row_slice(codes, row_idx, self.num_subquantizers);
+            let mut target = centers.row_mut(center_idx);
+            self.decode_code_to_pq_into(
+                code_row,
+                target
+                    .as_slice_mut()
+                    .ok_or_else(|| invalid_argument("dense center row must be C-contiguous"))?,
+            )?;
+        }
+        Ok(centers)
+    }
+
+    fn decode_code_to_pq_into(&self, code_row: &[u8], target: &mut [f32]) -> Result<()> {
+        if target.len() != self.dim {
+            return Err(invalid_argument("decoded center dimensionality mismatch"));
+        }
+        let codewords = self
+            .codewords
+            .as_slice()
+            .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
+        for subspace in 0..self.num_subquantizers {
+            let code = code_row[subspace] as usize;
+            let source_offset = (subspace * self.codebook_size + code) * self.subdim;
+            let target_offset = subspace * self.subdim;
+            target[target_offset..target_offset + self.subdim]
+                .copy_from_slice(&codewords[source_offset..source_offset + self.subdim]);
+        }
+        Ok(())
+    }
+
+    fn take_raw_center_rows(
+        &self,
+        vectors: ArrayView2<'_, f32>,
+        indices: &[usize],
+    ) -> Result<Array2<f32>> {
+        let mut centers = Array2::<f32>::zeros((self.k, self.dim));
+        for (center_idx, &row_idx) in indices.iter().enumerate() {
+            centers.row_mut(center_idx).assign(&vectors.row(row_idx));
+        }
+        Ok(centers)
+    }
+
+    fn centers_to_pq_space(&self, centers_raw: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
+        if centers_raw.nrows() != self.k || centers_raw.ncols() != self.dim {
+            return Err(invalid_argument(
+                "dense cluster center shape does not match the model",
+            ));
+        }
+        match self.rotation.as_ref() {
+            None => Ok(centers_raw.to_owned()),
+            Some(rotation) => apply_rotation(centers_raw, rotation.view()),
+        }
+    }
+
+    fn centers_from_pq_space(&self, centers_pq: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
+        if centers_pq.nrows() != self.k || centers_pq.ncols() != self.dim {
+            return Err(invalid_argument(
+                "dense cluster center shape does not match the model",
+            ));
+        }
+        match self.rotation.as_ref() {
+            None => Ok(centers_pq.to_owned()),
+            Some(rotation) => apply_rotation(centers_pq, rotation.t()),
+        }
+    }
+
+    fn store_dense_centers_from_pq(&mut self, centers_pq: ArrayView2<'_, f32>) -> Result<()> {
+        let encoded = self.encode_centers_from_pq(centers_pq)?;
+        let dense = self.centers_from_pq_space(centers_pq)?;
+        self.cluster_centers = Some(encoded);
+        self.dense_cluster_centers = Some(dense);
+        Ok(())
+    }
+
+    fn store_dense_centers_raw(&mut self, centers_raw: Array2<f32>) -> Result<()> {
+        let centers_pq = self.centers_to_pq_space(centers_raw.view())?;
+        let encoded = self.encode_centers_from_pq(centers_pq.view())?;
+        self.cluster_centers = Some(encoded);
+        self.dense_cluster_centers = Some(centers_raw);
+        Ok(())
+    }
+
+    fn encode_centers_from_pq(&self, centers_pq: ArrayView2<'_, f32>) -> Result<Array2<u8>> {
+        let centers = centers_pq
+            .as_slice()
+            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        let codewords = self
+            .codewords
+            .as_slice()
+            .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
+        let kernel = DistanceKernel::for_subdim(self.subdim);
+        let mut encoded = Array2::<u8>::zeros((self.k, self.num_subquantizers));
+        let encoded_slice = encoded
+            .as_slice_mut()
+            .ok_or_else(|| invalid_argument("encoded centers must be C-contiguous"))?;
+
+        encoded_slice
+            .par_chunks_mut(self.num_subquantizers)
+            .enumerate()
+            .for_each(|(cluster, encoded_row)| {
+                let center = &centers[cluster * self.dim..(cluster + 1) * self.dim];
+                for subspace in 0..self.num_subquantizers {
+                    let center_start = subspace * self.subdim;
+                    let center_slice = &center[center_start..center_start + self.subdim];
+                    let mut best_code = 0usize;
+                    let mut best_distance = f32::INFINITY;
+                    for code in 0..self.codebook_size {
+                        let code_offset = (subspace * self.codebook_size + code) * self.subdim;
+                        let codeword = &codewords[code_offset..code_offset + self.subdim];
+                        let distance = kernel.distance(center_slice, codeword);
+                        if distance < best_distance {
+                            best_distance = distance;
+                            best_code = code;
+                        }
+                    }
+                    encoded_row[subspace] = best_code as u8;
+                }
+            });
+        Ok(encoded)
+    }
+
+    fn build_dense_lookup_tables(&self, centers_pq: ArrayView2<'_, f32>) -> Option<Vec<f32>> {
+        let bytes = self
+            .num_subquantizers
+            .checked_mul(self.codebook_size)?
+            .checked_mul(self.k)?
+            .checked_mul(std::mem::size_of::<f32>())?;
+        if bytes > self.lookup_table_bytes {
+            return None;
+        }
+
+        let centers = centers_pq.as_slice()?;
+        let codewords = self.codewords.as_slice()?;
+        let mut lookup_tables = vec![0f32; self.num_subquantizers * self.codebook_size * self.k];
+        let kernel = DistanceKernel::for_subdim(self.subdim);
+        lookup_tables
+            .par_chunks_mut(self.k)
+            .enumerate()
+            .for_each(|(lookup_row, target)| {
+                let subspace = lookup_row / self.codebook_size;
+                let query_code = lookup_row % self.codebook_size;
+                let codeword_offset = (subspace * self.codebook_size + query_code) * self.subdim;
+                let codeword = &codewords[codeword_offset..codeword_offset + self.subdim];
+                for cluster in 0..self.k {
+                    let center_offset = cluster * self.dim + subspace * self.subdim;
+                    let center = &centers[center_offset..center_offset + self.subdim];
+                    target[cluster] = kernel.distance(codeword, center);
+                }
+            });
+        Some(lookup_tables)
+    }
+
+    fn assign_adc(
+        &self,
+        codes: ArrayView2<'_, u8>,
+        centers_pq: ArrayView2<'_, f32>,
+    ) -> Result<(Vec<usize>, Vec<f32>)> {
+        let code_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let center_slice = centers_pq
+            .as_slice()
+            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq) {
+            Ok(assign_with_lookup(
+                code_slice,
+                &lookup_tables,
+                codes.nrows(),
+                self.num_subquantizers,
+                self.codebook_size,
+                self.k,
+            ))
+        } else {
+            let codewords = self
+                .codewords
+                .as_slice()
+                .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
+            Ok(assign_adc_direct(
+                code_slice,
+                center_slice,
+                codewords,
+                codes.nrows(),
+                self.num_subquantizers,
+                self.codebook_size,
+                self.subdim,
+                self.k,
+            ))
+        }
+    }
+
+    fn assign_hybrid(
+        &self,
+        codes: ArrayView2<'_, u8>,
+        vectors: ArrayView2<'_, f32>,
+        centers_raw: ArrayView2<'_, f32>,
+        refine_exact_top_l: usize,
+    ) -> Result<(Vec<usize>, Vec<f32>)> {
+        let code_slice = codes
+            .as_slice()
+            .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let vector_slice = vectors
+            .as_slice()
+            .ok_or_else(|| invalid_argument("input vectors must be C-contiguous"))?;
+        let centers_raw_slice = centers_raw
+            .as_slice()
+            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        let top_l = refine_exact_top_l.min(self.k);
+        if top_l >= self.k {
+            return Ok(assign_exact_dense(
+                vector_slice,
+                centers_raw_slice,
+                vectors.nrows(),
+                self.dim,
+                self.k,
+            ));
+        }
+
+        let centers_pq = self.centers_to_pq_space(centers_raw)?;
+        if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq.view()) {
+            Ok(assign_hybrid_with_lookup(
+                code_slice,
+                vector_slice,
+                centers_raw_slice,
+                &lookup_tables,
+                codes.nrows(),
+                self.num_subquantizers,
+                self.codebook_size,
+                self.dim,
+                self.k,
+                top_l,
+            ))
+        } else {
+            let centers_pq_slice = centers_pq
+                .as_slice()
+                .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+            let codewords = self
+                .codewords
+                .as_slice()
+                .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
+            Ok(assign_hybrid_direct_adc(
+                code_slice,
+                vector_slice,
+                centers_raw_slice,
+                centers_pq_slice,
+                codewords,
+                codes.nrows(),
+                self.num_subquantizers,
+                self.codebook_size,
+                self.subdim,
+                self.dim,
+                self.k,
+                top_l,
+            ))
+        }
+    }
+
+    fn update_dense_centers_from_codes(
+        &self,
+        codes: &[u8],
+        rows: usize,
+        labels: &[usize],
+        distances: &[f32],
+        previous_centers: ArrayView2<'_, f32>,
+    ) -> Result<Array2<f32>> {
+        let codewords = self
+            .codewords
+            .as_slice()
+            .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
+        let (mut sums, counts) = labels
+            .par_iter()
+            .enumerate()
+            .fold(
+                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
+                |(mut partial_sums, mut partial_counts), (row_idx, &cluster)| {
+                    partial_counts[cluster] += 1;
+                    let code_row = row_slice(codes, row_idx, self.num_subquantizers);
+                    let target_base = cluster * self.dim;
+                    for subspace in 0..self.num_subquantizers {
+                        let code = code_row[subspace] as usize;
+                        let source_offset = (subspace * self.codebook_size + code) * self.subdim;
+                        let target_offset = target_base + subspace * self.subdim;
+                        for dim in 0..self.subdim {
+                            partial_sums[target_offset + dim] += codewords[source_offset + dim];
+                        }
+                    }
+                    (partial_sums, partial_counts)
+                },
+            )
+            .reduce(
+                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
+                |(mut left_sums, mut left_counts), (right_sums, right_counts)| {
+                    for (left, right) in left_sums.iter_mut().zip(right_sums) {
+                        *left += right;
+                    }
+                    for (left, right) in left_counts.iter_mut().zip(right_counts) {
+                        *left += right;
+                    }
+                    (left_sums, left_counts)
+                },
+            );
+
+        let previous = previous_centers
+            .as_slice()
+            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        for cluster in 0..self.k {
+            let offset = cluster * self.dim;
+            if counts[cluster] == 0 {
+                sums[offset..offset + self.dim]
+                    .copy_from_slice(&previous[offset..offset + self.dim]);
+                continue;
+            }
+            let scale = 1.0 / counts[cluster] as f32;
+            for value in &mut sums[offset..offset + self.dim] {
+                *value *= scale;
+            }
+        }
+
+        let empty_clusters: Vec<usize> = counts
+            .iter()
+            .enumerate()
+            .filter_map(|(cluster, &size)| (size == 0).then_some(cluster))
+            .collect();
+        let farthest_points = select_farthest_rows(distances, empty_clusters.len());
+        for (cluster, row_idx) in empty_clusters.into_iter().zip(farthest_points.into_iter()) {
+            let code_row = row_slice(codes, row_idx.min(rows - 1), self.num_subquantizers);
+            let offset = cluster * self.dim;
+            decode_code_to_pq_slice(
+                code_row,
+                &mut sums[offset..offset + self.dim],
+                codewords,
+                self.num_subquantizers,
+                self.codebook_size,
+                self.subdim,
+            );
+        }
+
+        Ok(Array2::from_shape_vec((self.k, self.dim), sums)?)
+    }
+
+    fn update_dense_centers_from_vectors(
+        &self,
+        vectors: ArrayView2<'_, f32>,
+        labels: &[usize],
+        distances: &[f32],
+        previous_centers: ArrayView2<'_, f32>,
+    ) -> Result<Array2<f32>> {
+        let vector_slice = vectors
+            .as_slice()
+            .ok_or_else(|| invalid_argument("input vectors must be C-contiguous"))?;
+        let (mut sums, counts) = labels
+            .par_iter()
+            .enumerate()
+            .fold(
+                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
+                |(mut partial_sums, mut partial_counts), (row_idx, &cluster)| {
+                    partial_counts[cluster] += 1;
+                    let row = &vector_slice[row_idx * self.dim..(row_idx + 1) * self.dim];
+                    let target = &mut partial_sums[cluster * self.dim..(cluster + 1) * self.dim];
+                    for (dst, src) in target.iter_mut().zip(row.iter()) {
+                        *dst += *src;
+                    }
+                    (partial_sums, partial_counts)
+                },
+            )
+            .reduce(
+                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
+                |(mut left_sums, mut left_counts), (right_sums, right_counts)| {
+                    for (left, right) in left_sums.iter_mut().zip(right_sums) {
+                        *left += right;
+                    }
+                    for (left, right) in left_counts.iter_mut().zip(right_counts) {
+                        *left += right;
+                    }
+                    (left_sums, left_counts)
+                },
+            );
+
+        let previous = previous_centers
+            .as_slice()
+            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        for cluster in 0..self.k {
+            let offset = cluster * self.dim;
+            if counts[cluster] == 0 {
+                sums[offset..offset + self.dim]
+                    .copy_from_slice(&previous[offset..offset + self.dim]);
+                continue;
+            }
+            let scale = 1.0 / counts[cluster] as f32;
+            for value in &mut sums[offset..offset + self.dim] {
+                *value *= scale;
+            }
+        }
+
+        let empty_clusters: Vec<usize> = counts
+            .iter()
+            .enumerate()
+            .filter_map(|(cluster, &size)| (size == 0).then_some(cluster))
+            .collect();
+        let farthest_points = select_farthest_rows(distances, empty_clusters.len());
+        for (cluster, row_idx) in empty_clusters.into_iter().zip(farthest_points.into_iter()) {
+            let source_offset = row_idx * self.dim;
+            let target_offset = cluster * self.dim;
+            sums[target_offset..target_offset + self.dim]
+                .copy_from_slice(&vector_slice[source_offset..source_offset + self.dim]);
+        }
+
+        Ok(Array2::from_shape_vec((self.k, self.dim), sums)?)
+    }
 }
 
 pub(crate) fn compute_codeword_distances(codewords: ArrayView3<'_, f32>) -> Vec<f32> {
+    let m = codewords.shape()[0];
+    let ks = codewords.shape()[1];
+    let ds = codewords.shape()[2];
+    let mut output = vec![0f32; m * ks * ks];
+
+    output
+        .par_chunks_mut(ks * ks)
+        .enumerate()
+        .for_each(|(subspace, output_chunk)| {
+            for left in 0..ks {
+                for right in 0..ks {
+                    let mut distance = 0.0;
+                    for dim in 0..ds {
+                        let diff =
+                            codewords[[subspace, left, dim]] - codewords[[subspace, right, dim]];
+                        distance += diff * diff;
+                    }
+                    output_chunk[left * ks + right] = distance;
+                }
+            }
+        });
+
+    output
+}
+
+#[cfg(test)]
+fn compute_codeword_distances_scalar(codewords: ArrayView3<'_, f32>) -> Vec<f32> {
     let m = codewords.shape()[0];
     let ks = codewords.shape()[1];
     let ds = codewords.shape()[2];
@@ -553,6 +1189,23 @@ fn row_slice<'a>(codes: &'a [u8], row_idx: usize, width: usize) -> &'a [u8] {
     let start = row_idx * width;
     let end = start + width;
     &codes[start..end]
+}
+
+fn decode_code_to_pq_slice(
+    code_row: &[u8],
+    target: &mut [f32],
+    codewords: &[f32],
+    num_subquantizers: usize,
+    codebook_size: usize,
+    subdim: usize,
+) {
+    for subspace in 0..num_subquantizers {
+        let code = code_row[subspace] as usize;
+        let source_offset = (subspace * codebook_size + code) * subdim;
+        let target_offset = subspace * subdim;
+        target[target_offset..target_offset + subdim]
+            .copy_from_slice(&codewords[source_offset..source_offset + subdim]);
+    }
 }
 
 fn select_farthest_rows(distances: &[f32], count: usize) -> Vec<usize> {
@@ -648,9 +1301,284 @@ fn assign_direct(
     (labels, distances)
 }
 
+fn assign_adc_direct(
+    codes: &[u8],
+    centers_pq: &[f32],
+    codewords: &[f32],
+    rows: usize,
+    num_subquantizers: usize,
+    codebook_size: usize,
+    subdim: usize,
+    k: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let dim = num_subquantizers * subdim;
+    let kernel = DistanceKernel::for_subdim(subdim);
+    let mut labels = vec![0usize; rows];
+    let mut distances = vec![0.0f32; rows];
+    labels
+        .par_iter_mut()
+        .zip(distances.par_iter_mut())
+        .zip(codes.par_chunks(num_subquantizers).take(rows))
+        .for_each(|((label, distance), code_row)| {
+            let mut best_cluster = 0usize;
+            let mut best_distance = f32::INFINITY;
+            for cluster in 0..k {
+                let mut total = 0.0;
+                for subspace in 0..num_subquantizers {
+                    let codeword_offset =
+                        (subspace * codebook_size + code_row[subspace] as usize) * subdim;
+                    let center_offset = cluster * dim + subspace * subdim;
+                    total += kernel.distance(
+                        &codewords[codeword_offset..codeword_offset + subdim],
+                        &centers_pq[center_offset..center_offset + subdim],
+                    );
+                }
+                if total < best_distance {
+                    best_distance = total;
+                    best_cluster = cluster;
+                }
+            }
+            *label = best_cluster;
+            *distance = best_distance;
+        });
+    (labels, distances)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ClusterCandidate {
+    cluster: usize,
+    distance: f32,
+}
+
+fn candidate_is_better(left: ClusterCandidate, right: ClusterCandidate) -> bool {
+    left.distance < right.distance
+        || (left.distance == right.distance && left.cluster < right.cluster)
+}
+
+fn push_top_candidate(
+    candidates: &mut Vec<ClusterCandidate>,
+    limit: usize,
+    candidate: ClusterCandidate,
+) {
+    if candidates.len() < limit {
+        candidates.push(candidate);
+        return;
+    }
+
+    let mut worst_idx = 0usize;
+    for idx in 1..candidates.len() {
+        let current = candidates[idx];
+        let worst = candidates[worst_idx];
+        if current.distance > worst.distance
+            || (current.distance == worst.distance && current.cluster > worst.cluster)
+        {
+            worst_idx = idx;
+        }
+    }
+
+    if candidate_is_better(candidate, candidates[worst_idx]) {
+        candidates[worst_idx] = candidate;
+    }
+}
+
+fn sort_candidates(candidates: &mut [ClusterCandidate]) {
+    candidates.sort_unstable_by(|left, right| {
+        left.distance
+            .total_cmp(&right.distance)
+            .then_with(|| left.cluster.cmp(&right.cluster))
+    });
+}
+
+fn top_l_lookup_candidates(
+    code_row: &[u8],
+    lookup_tables: &[f32],
+    codebook_size: usize,
+    k: usize,
+    top_l: usize,
+    candidates: &mut Vec<ClusterCandidate>,
+) {
+    candidates.clear();
+    for cluster in 0..k {
+        let mut distance = lookup_tables[(code_row[0] as usize) * k + cluster];
+        for subspace in 1..code_row.len() {
+            let row_offset = (subspace * codebook_size + code_row[subspace] as usize) * k;
+            distance += lookup_tables[row_offset + cluster];
+        }
+        push_top_candidate(candidates, top_l, ClusterCandidate { cluster, distance });
+    }
+    sort_candidates(candidates);
+}
+
+fn top_l_adc_candidates_direct(
+    code_row: &[u8],
+    centers_pq: &[f32],
+    codewords: &[f32],
+    num_subquantizers: usize,
+    codebook_size: usize,
+    subdim: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+    candidates: &mut Vec<ClusterCandidate>,
+) {
+    candidates.clear();
+    let kernel = DistanceKernel::for_subdim(subdim);
+    for cluster in 0..k {
+        let mut distance = 0.0;
+        for subspace in 0..num_subquantizers {
+            let codeword_offset = (subspace * codebook_size + code_row[subspace] as usize) * subdim;
+            let center_offset = cluster * dim + subspace * subdim;
+            distance += kernel.distance(
+                &codewords[codeword_offset..codeword_offset + subdim],
+                &centers_pq[center_offset..center_offset + subdim],
+            );
+        }
+        push_top_candidate(candidates, top_l, ClusterCandidate { cluster, distance });
+    }
+    sort_candidates(candidates);
+}
+
+fn assign_hybrid_with_lookup(
+    codes: &[u8],
+    vectors: &[f32],
+    centers_raw: &[f32],
+    lookup_tables: &[f32],
+    rows: usize,
+    num_subquantizers: usize,
+    codebook_size: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let kernel = DistanceKernel::for_subdim(dim);
+    let mut labels = vec![0usize; rows];
+    let mut distances = vec![0.0f32; rows];
+    labels
+        .par_iter_mut()
+        .zip(distances.par_iter_mut())
+        .zip(codes.par_chunks(num_subquantizers).take(rows))
+        .zip(vectors.par_chunks(dim).take(rows))
+        .for_each(|(((label, distance), code_row), vector_row)| {
+            let mut candidates = Vec::with_capacity(top_l);
+            top_l_lookup_candidates(
+                code_row,
+                lookup_tables,
+                codebook_size,
+                k,
+                top_l,
+                &mut candidates,
+            );
+            let (best_label, best_distance) =
+                best_exact_candidate(vector_row, centers_raw, dim, &candidates, kernel);
+            *label = best_label;
+            *distance = best_distance;
+        });
+    (labels, distances)
+}
+
+fn assign_hybrid_direct_adc(
+    codes: &[u8],
+    vectors: &[f32],
+    centers_raw: &[f32],
+    centers_pq: &[f32],
+    codewords: &[f32],
+    rows: usize,
+    num_subquantizers: usize,
+    codebook_size: usize,
+    subdim: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let kernel = DistanceKernel::for_subdim(dim);
+    let mut labels = vec![0usize; rows];
+    let mut distances = vec![0.0f32; rows];
+    labels
+        .par_iter_mut()
+        .zip(distances.par_iter_mut())
+        .zip(codes.par_chunks(num_subquantizers).take(rows))
+        .zip(vectors.par_chunks(dim).take(rows))
+        .for_each(|(((label, distance), code_row), vector_row)| {
+            let mut candidates = Vec::with_capacity(top_l);
+            top_l_adc_candidates_direct(
+                code_row,
+                centers_pq,
+                codewords,
+                num_subquantizers,
+                codebook_size,
+                subdim,
+                dim,
+                k,
+                top_l,
+                &mut candidates,
+            );
+            let (best_label, best_distance) =
+                best_exact_candidate(vector_row, centers_raw, dim, &candidates, kernel);
+            *label = best_label;
+            *distance = best_distance;
+        });
+    (labels, distances)
+}
+
+fn assign_exact_dense(
+    vectors: &[f32],
+    centers_raw: &[f32],
+    rows: usize,
+    dim: usize,
+    k: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let kernel = DistanceKernel::for_subdim(dim);
+    let mut labels = vec![0usize; rows];
+    let mut distances = vec![0.0f32; rows];
+    labels
+        .par_iter_mut()
+        .zip(distances.par_iter_mut())
+        .zip(vectors.par_chunks(dim).take(rows))
+        .for_each(|((label, distance), vector_row)| {
+            let mut best_cluster = 0usize;
+            let mut best_distance = f32::INFINITY;
+            for cluster in 0..k {
+                let center = &centers_raw[cluster * dim..(cluster + 1) * dim];
+                let current = kernel.distance(vector_row, center);
+                if current < best_distance {
+                    best_distance = current;
+                    best_cluster = cluster;
+                }
+            }
+            *label = best_cluster;
+            *distance = best_distance;
+        });
+    (labels, distances)
+}
+
+fn best_exact_candidate(
+    vector_row: &[f32],
+    centers_raw: &[f32],
+    dim: usize,
+    candidates: &[ClusterCandidate],
+    kernel: DistanceKernel,
+) -> (usize, f32) {
+    let mut best_cluster = 0usize;
+    let mut best_distance = f32::INFINITY;
+    for candidate in candidates {
+        let center = &centers_raw[candidate.cluster * dim..(candidate.cluster + 1) * dim];
+        let distance = kernel.distance(vector_row, center);
+        if distance < best_distance
+            || (distance == best_distance && candidate.cluster < best_cluster)
+        {
+            best_distance = distance;
+            best_cluster = candidate.cluster;
+        }
+    }
+    (best_cluster, best_distance)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::select_farthest_rows;
+    use super::{
+        compute_codeword_distances, compute_codeword_distances_scalar, select_farthest_rows,
+    };
+    use ndarray::Array3;
 
     #[test]
     fn select_farthest_rows_matches_descending_order() {
@@ -659,5 +1587,16 @@ mod tests {
         assert_eq!(select_farthest_rows(&distances, 1), vec![1]);
         assert_eq!(select_farthest_rows(&distances, 3), vec![1, 3, 5]);
         assert_eq!(select_farthest_rows(&distances, 10), vec![1, 3, 5, 2, 4, 0]);
+    }
+
+    #[test]
+    fn parallel_codeword_distances_match_scalar_reference() {
+        let codewords = Array3::from_shape_fn((4, 7, 5), |(subspace, code, dim)| {
+            ((subspace * 17 + code * 11 + dim * 5) % 31) as f32 / 7.0
+        });
+        assert_eq!(
+            compute_codeword_distances(codewords.view()),
+            compute_codeword_distances_scalar(codewords.view())
+        );
     }
 }

@@ -120,6 +120,7 @@ pub fn analyze_k_candidates(
         let mut clusterer = PqKMeans::with_codeword_distances(
             codewords.clone(),
             std::sync::Arc::clone(&codeword_distances),
+            None,
             k,
             iterations,
             seed.wrapping_add(offset as u64),

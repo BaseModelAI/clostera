@@ -139,7 +139,7 @@ pub struct PyPqKMeans {
 #[pymethods]
 impl PyPqKMeans {
     #[new]
-    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824))]
+    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824, rotation=None))]
     fn new(
         codewords: PyReadonlyArray3<'_, f32>,
         k: usize,
@@ -147,10 +147,12 @@ impl PyPqKMeans {
         seed: u64,
         verbose: bool,
         lookup_table_bytes: usize,
+        rotation: Option<PyReadonlyArray2<'_, f32>>,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: PqKMeans::new(
+            inner: PqKMeans::new_with_rotation(
                 codewords.as_array().to_owned(),
+                rotation.map(|value| value.as_array().to_owned()),
                 k,
                 iterations,
                 seed,
@@ -163,6 +165,21 @@ impl PyPqKMeans {
 
     fn fit(&mut self, codes: PyReadonlyArray2<'_, u8>) -> PyResult<()> {
         self.inner.fit(codes.as_array()).map_err(to_py_err)
+    }
+
+    fn fit_adc(&mut self, codes: PyReadonlyArray2<'_, u8>) -> PyResult<()> {
+        self.inner.fit_adc(codes.as_array()).map_err(to_py_err)
+    }
+
+    fn fit_hybrid(
+        &mut self,
+        codes: PyReadonlyArray2<'_, u8>,
+        vectors: PyReadonlyArray2<'_, f32>,
+        refine_exact_top_l: usize,
+    ) -> PyResult<()> {
+        self.inner
+            .fit_hybrid(codes.as_array(), vectors.as_array(), refine_exact_top_l)
+            .map_err(to_py_err)
     }
 
     #[staticmethod]
@@ -265,6 +282,34 @@ impl PyPqKMeans {
         Ok(output.into_pyarray(py))
     }
 
+    fn predict_adc<'py>(
+        &self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        let labels = self
+            .inner
+            .predict_adc(codes.as_array())
+            .map_err(to_py_err)?;
+        let output = Array1::from_iter(labels.into_iter().map(|label| label as u32));
+        Ok(output.into_pyarray(py))
+    }
+
+    fn predict_hybrid<'py>(
+        &self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+        vectors: PyReadonlyArray2<'py, f32>,
+        refine_exact_top_l: usize,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        let labels = self
+            .inner
+            .predict_hybrid(codes.as_array(), vectors.as_array(), refine_exact_top_l)
+            .map_err(to_py_err)?;
+        let output = Array1::from_iter(labels.into_iter().map(|label| label as u32));
+        Ok(output.into_pyarray(py))
+    }
+
     fn fit_predict<'py>(
         &mut self,
         py: Python<'py>,
@@ -281,9 +326,51 @@ impl PyPqKMeans {
         Ok(output.into_pyarray(py))
     }
 
+    fn fit_predict_adc<'py>(
+        &mut self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        self.inner.fit_adc(codes.as_array()).map_err(to_py_err)?;
+        let output = Array1::from_iter(
+            self.inner
+                .labels()
+                .iter()
+                .copied()
+                .map(|label| label as u32),
+        );
+        Ok(output.into_pyarray(py))
+    }
+
+    fn fit_predict_hybrid<'py>(
+        &mut self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+        vectors: PyReadonlyArray2<'py, f32>,
+        refine_exact_top_l: usize,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        self.inner
+            .fit_hybrid(codes.as_array(), vectors.as_array(), refine_exact_top_l)
+            .map_err(to_py_err)?;
+        let output = Array1::from_iter(
+            self.inner
+                .labels()
+                .iter()
+                .copied()
+                .map(|label| label as u32),
+        );
+        Ok(output.into_pyarray(py))
+    }
+
     fn set_cluster_centers(&mut self, centers: PyReadonlyArray2<'_, u8>) -> PyResult<()> {
         self.inner
             .set_cluster_centers(centers.as_array().to_owned())
+            .map_err(to_py_err)
+    }
+
+    fn set_dense_cluster_centers(&mut self, centers: PyReadonlyArray2<'_, f32>) -> PyResult<()> {
+        self.inner
+            .set_dense_cluster_centers(centers.as_array().to_owned())
             .map_err(to_py_err)
     }
 
@@ -292,6 +379,16 @@ impl PyPqKMeans {
         Ok(self
             .inner
             .cluster_centers()
+            .map_err(to_py_err)?
+            .to_owned()
+            .into_pyarray(py))
+    }
+
+    #[getter]
+    fn dense_cluster_centers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f32>>> {
+        Ok(self
+            .inner
+            .dense_cluster_centers()
             .map_err(to_py_err)?
             .to_owned()
             .into_pyarray(py))
