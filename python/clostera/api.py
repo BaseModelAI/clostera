@@ -80,6 +80,41 @@ def _looks_like_code_matrix(data: object, width: int) -> bool:
     )
 
 
+def _validate_quality_mode(value: str) -> str:
+    normalized = str(value).lower().replace("_", "-")
+    aliases = {
+        "compressed-only": "compressed",
+        "pq": "compressed",
+        "sdc": "compressed",
+        "dense-adc": "adc",
+        "dense": "adc",
+        "hybrid-exact": "hybrid",
+    }
+    normalized = aliases.get(normalized, normalized)
+    allowed = {"compressed", "adc", "hybrid", "auto"}
+    if normalized not in allowed:
+        raise ValueError(f"quality_mode must be one of {sorted(allowed)}")
+    return normalized
+
+
+def _validate_metric(value: str) -> str:
+    normalized = str(value).lower().replace("_", "-")
+    aliases = {"l2": "sqeuclidean", "euclidean": "sqeuclidean", "squared-l2": "sqeuclidean"}
+    normalized = aliases.get(normalized, normalized)
+    if normalized != "sqeuclidean":
+        raise ValueError("only metric='sqeuclidean' is currently supported")
+    return normalized
+
+
+def _validate_init(value: str) -> str:
+    normalized = str(value).lower().replace("_", "-")
+    aliases = {"kmeans++": "pq-kmeans++", "pq-kmeans-plus-plus": "pq-kmeans++"}
+    normalized = aliases.get(normalized, normalized)
+    if normalized not in {"pq-kmeans++"}:
+        raise ValueError("only init='pq-kmeans++' is currently supported")
+    return normalized
+
+
 def _encode_array_in_batches(
     encoder_core: object,
     data: object,
@@ -550,6 +585,12 @@ class PQKMeans:
         auto_k_max: int | None = None,
         auto_k_step: int | None = None,
         auto_k_sample_rows: int = 16_384,
+        quality_mode: str = "compressed",
+        refine_exact_top_l: int = 4,
+        init: str = "pq-kmeans++",
+        nredo: int = 1,
+        early_stopping: bool = False,
+        metric: str = "sqeuclidean",
     ) -> None:
         self.encoder = encoder
         self._requested_k = None if k is None else int(k)
@@ -563,6 +604,17 @@ class PQKMeans:
         self._auto_k_max = None if auto_k_max is None else int(auto_k_max)
         self._auto_k_step = None if auto_k_step is None else int(auto_k_step)
         self._auto_k_sample_rows = int(auto_k_sample_rows)
+        self._quality_mode = _validate_quality_mode(quality_mode)
+        self._refine_exact_top_l = int(refine_exact_top_l)
+        if self._refine_exact_top_l <= 0:
+            raise ValueError("refine_exact_top_l must be greater than zero")
+        self._init = _validate_init(init)
+        self._nredo = int(nredo)
+        if self._nredo != 1:
+            raise ValueError("only nredo=1 is currently supported")
+        self._early_stopping = bool(early_stopping)
+        self._metric = _validate_metric(metric)
+        self._fitted_quality_mode: str | None = None
         self._selected_k: int | None = self._requested_k
         self._k_selection: dict[str, Any] | None = None
         self._core: _RustPQKMeans | None = None
@@ -578,7 +630,7 @@ class PQKMeans:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> "PQKMeans":
-        codes, temporary_path = self._coerce_codes_with_optional_tempfile(
+        codes, temporary_path, raw_vectors = self._coerce_fit_inputs(
             data,
             parquet_column=parquet_column,
             batch_size=batch_size,
@@ -587,7 +639,7 @@ class PQKMeans:
         )
         try:
             self._prepare_core_for_fit(codes)
-            self._require_core().fit(codes)
+            self._fit_core(codes, raw_vectors)
         finally:
             if temporary_path is not None:
                 _cleanup_temporary_codes(codes, temporary_path)
@@ -602,7 +654,7 @@ class PQKMeans:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> np.ndarray:
-        codes, temporary_path = self._coerce_codes_with_optional_tempfile(
+        codes, temporary_path, raw_vectors = self._coerce_fit_inputs(
             data,
             parquet_column=parquet_column,
             batch_size=batch_size,
@@ -611,7 +663,7 @@ class PQKMeans:
         )
         try:
             self._prepare_core_for_fit(codes)
-            return self._require_core().fit_predict(codes)
+            return self._fit_predict_core(codes, raw_vectors)
         finally:
             if temporary_path is not None:
                 _cleanup_temporary_codes(codes, temporary_path)
@@ -643,7 +695,7 @@ class PQKMeans:
         max_ram_bytes: int | None = None,
     ) -> np.ndarray:
         core = self._require_core()
-        codes, temporary_path = self._coerce_codes_with_optional_tempfile(
+        codes, temporary_path, raw_vectors = self._coerce_predict_inputs(
             data,
             parquet_column=parquet_column,
             batch_size=batch_size,
@@ -651,6 +703,10 @@ class PQKMeans:
             max_ram_bytes=max_ram_bytes,
         )
         try:
+            if self._fitted_quality_mode == "hybrid" and raw_vectors is not None:
+                return core.predict_hybrid(codes, raw_vectors, self._refine_exact_top_l)
+            if self._fitted_quality_mode in {"adc", "hybrid"}:
+                return core.predict_adc(codes)
             return core.predict(codes)
         finally:
             if temporary_path is not None:
@@ -682,8 +738,28 @@ class PQKMeans:
         return self._require_core().cluster_centers
 
     @property
+    def encoded_centers_(self) -> np.ndarray:
+        return self.cluster_centers_
+
+    @property
+    def dense_centers_(self) -> np.ndarray:
+        core = self._require_core()
+        try:
+            return core.dense_cluster_centers
+        except ValueError:
+            return self.encoder.inverse_transform(core.cluster_centers)
+
+    @property
     def inertia_history_(self) -> np.ndarray:
         return self._require_core().inertia_history
+
+    @property
+    def quality_mode(self) -> str:
+        return self._quality_mode
+
+    @property
+    def fitted_quality_mode_(self) -> str | None:
+        return self._fitted_quality_mode
 
     @property
     def k(self) -> int | None:
@@ -724,6 +800,9 @@ class PQKMeans:
         return self._k_selection
 
     def __getstate__(self) -> dict[str, Any]:
+        dense_centers = None
+        if self._core is not None and self._fitted_quality_mode in {"adc", "hybrid"}:
+            dense_centers = self.dense_centers_
         return {
             "encoder": self.encoder,
             "k": self.k,
@@ -739,8 +818,16 @@ class PQKMeans:
             "auto_k_max": self._auto_k_max,
             "auto_k_step": self._auto_k_step,
             "auto_k_sample_rows": self._auto_k_sample_rows,
+            "quality_mode": self._quality_mode,
+            "fitted_quality_mode": self._fitted_quality_mode,
+            "refine_exact_top_l": self._refine_exact_top_l,
+            "init": self._init,
+            "nredo": self._nredo,
+            "early_stopping": self._early_stopping,
+            "metric": self._metric,
             "k_selection": self._k_selection,
             "cluster_centers": self.cluster_centers_,
+            "dense_centers": dense_centers,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -757,11 +844,144 @@ class PQKMeans:
         self._auto_k_max = state.get("auto_k_max")
         self._auto_k_step = state.get("auto_k_step")
         self._auto_k_sample_rows = state.get("auto_k_sample_rows", 16_384)
+        self._quality_mode = _validate_quality_mode(state.get("quality_mode", "compressed"))
+        self._fitted_quality_mode = state.get("fitted_quality_mode")
+        self._refine_exact_top_l = int(state.get("refine_exact_top_l", 4))
+        self._init = _validate_init(state.get("init", "pq-kmeans++"))
+        self._nredo = int(state.get("nredo", 1))
+        self._early_stopping = bool(state.get("early_stopping", False))
+        self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
         self._k_selection = state.get("k_selection")
         self._core = self._make_core(int(state["k"]))
-        self._core.set_cluster_centers(
-            np.ascontiguousarray(state["cluster_centers"], dtype=np.uint8)
+        dense_centers = state.get("dense_centers")
+        if dense_centers is None:
+            self._core.set_cluster_centers(
+                np.ascontiguousarray(state["cluster_centers"], dtype=np.uint8)
+            )
+        else:
+            self._core.set_dense_cluster_centers(
+                np.ascontiguousarray(dense_centers, dtype=np.float32)
+            )
+
+    def _coerce_fit_inputs(
+        self,
+        data: np.ndarray | PathLike,
+        *,
+        parquet_column: str | None,
+        batch_size: int,
+        output_path: PathLike | None,
+        max_ram_bytes: int | None,
+    ) -> tuple[np.ndarray, Path | None, np.ndarray | None]:
+        raw_vectors = self._raw_vectors_for_exact_refine(data)
+        if raw_vectors is None:
+            codes, temporary_path = self._coerce_codes_with_optional_tempfile(
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                output_path=output_path,
+                max_ram_bytes=max_ram_bytes,
+            )
+            return codes, temporary_path, None
+
+        temporary_path: Path | None = None
+        effective_output_path = output_path
+        if max_ram_bytes is not None and effective_output_path is None:
+            temporary_path = _temporary_codes_path()
+            effective_output_path = temporary_path
+        codes = self.encoder.transform(
+            raw_vectors,
+            batch_size=batch_size,
+            output_path=effective_output_path,
+            max_ram_bytes=max_ram_bytes,
         )
+        return codes, temporary_path, raw_vectors
+
+    def _coerce_predict_inputs(
+        self,
+        data: np.ndarray | PathLike,
+        *,
+        parquet_column: str | None,
+        batch_size: int,
+        output_path: PathLike | None,
+        max_ram_bytes: int | None,
+    ) -> tuple[np.ndarray, Path | None, np.ndarray | None]:
+        raw_vectors = self._raw_vectors_for_exact_refine(data)
+        if raw_vectors is None:
+            codes, temporary_path = self._coerce_codes_with_optional_tempfile(
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                output_path=output_path,
+                max_ram_bytes=max_ram_bytes,
+            )
+            return codes, temporary_path, None
+
+        temporary_path: Path | None = None
+        effective_output_path = output_path
+        if max_ram_bytes is not None and effective_output_path is None:
+            temporary_path = _temporary_codes_path()
+            effective_output_path = temporary_path
+        codes = self.encoder.transform(
+            raw_vectors,
+            batch_size=batch_size,
+            output_path=effective_output_path,
+            max_ram_bytes=max_ram_bytes,
+        )
+        return codes, temporary_path, raw_vectors
+
+    def _raw_vectors_for_exact_refine(self, data: np.ndarray | PathLike) -> np.ndarray | None:
+        if is_path_like(data):
+            return None
+        array = np.asarray(data)
+        if (
+            array.ndim == 2
+            and array.shape[1] == self.encoder.num_subquantizers
+            and np.issubdtype(array.dtype, np.integer)
+        ):
+            return None
+        if array.ndim != 2:
+            return None
+        if np.issubdtype(array.dtype, np.integer):
+            return None
+        return as_float32_matrix(array)
+
+    def _resolve_quality_mode_for_fit(self, raw_vectors: np.ndarray | None) -> str:
+        if self._quality_mode == "auto":
+            return "hybrid" if raw_vectors is not None else "adc"
+        if self._quality_mode == "hybrid" and raw_vectors is None:
+            raise ValueError("quality_mode='hybrid' requires raw float vectors in memory")
+        return self._quality_mode
+
+    def _fit_core(self, codes: np.ndarray, raw_vectors: np.ndarray | None) -> None:
+        mode = self._resolve_quality_mode_for_fit(raw_vectors)
+        core = self._require_core()
+        if mode == "compressed":
+            core.fit(codes)
+        elif mode == "adc":
+            core.fit_adc(codes)
+        elif mode == "hybrid":
+            if raw_vectors is None:
+                raise ValueError("quality_mode='hybrid' requires raw float vectors in memory")
+            core.fit_hybrid(codes, raw_vectors, self._refine_exact_top_l)
+        else:  # pragma: no cover - guarded by validation
+            raise ValueError(f"unsupported quality_mode {mode!r}")
+        self._fitted_quality_mode = mode
+
+    def _fit_predict_core(self, codes: np.ndarray, raw_vectors: np.ndarray | None) -> np.ndarray:
+        mode = self._resolve_quality_mode_for_fit(raw_vectors)
+        core = self._require_core()
+        if mode == "compressed":
+            labels = core.fit_predict(codes)
+        elif mode == "adc":
+            labels = core.fit_predict_adc(codes)
+        elif mode == "hybrid":
+            if raw_vectors is None:
+                raise ValueError("quality_mode='hybrid' requires raw float vectors in memory")
+            labels = core.fit_predict_hybrid(codes, raw_vectors, self._refine_exact_top_l)
+        else:  # pragma: no cover - guarded by validation
+            raise ValueError(f"unsupported quality_mode {mode!r}")
+        self._fitted_quality_mode = mode
+        return labels
 
     def _coerce_codes_with_optional_tempfile(
         self,
@@ -832,6 +1052,7 @@ class PQKMeans:
             self._seed,
             self._verbose,
             self._lookup_table_bytes,
+            None if self.encoder.rotation is None else np.ascontiguousarray(self.encoder.rotation, dtype=np.float32),
         )
 
     def _require_core(self) -> _RustPQKMeans:
@@ -902,6 +1123,12 @@ class OPQMeans(PQKMeans):
         auto_k_max: int | None = None,
         auto_k_step: int | None = None,
         auto_k_sample_rows: int = 16_384,
+        quality_mode: str = "auto",
+        refine_exact_top_l: int = 4,
+        init: str = "pq-kmeans++",
+        nredo: int = 1,
+        early_stopping: bool = False,
+        metric: str = "sqeuclidean",
     ) -> None:
         if encoder is None:
             encoder = OPQEncoder(
@@ -927,6 +1154,12 @@ class OPQMeans(PQKMeans):
             auto_k_max=auto_k_max,
             auto_k_step=auto_k_step,
             auto_k_sample_rows=auto_k_sample_rows,
+            quality_mode=quality_mode,
+            refine_exact_top_l=refine_exact_top_l,
+            init=init,
+            nredo=nredo,
+            early_stopping=early_stopping,
+            metric=metric,
         )
 
     def fit(
@@ -1029,6 +1262,12 @@ class Clusterer:
         auto_k_max: int | None = None,
         auto_k_step: int | None = None,
         auto_k_sample_rows: int = 16_384,
+        quality_mode: str = "auto",
+        refine_exact_top_l: int = 4,
+        init: str = "pq-kmeans++",
+        nredo: int = 1,
+        early_stopping: bool = False,
+        metric: str = "sqeuclidean",
     ) -> None:
         self._requested_k = None if k is None else int(k)
         self._fastest = bool(fastest)
@@ -1046,6 +1285,16 @@ class Clusterer:
         self._auto_k_max = None if auto_k_max is None else int(auto_k_max)
         self._auto_k_step = None if auto_k_step is None else int(auto_k_step)
         self._auto_k_sample_rows = int(auto_k_sample_rows)
+        self._quality_mode = _validate_quality_mode(quality_mode)
+        self._refine_exact_top_l = int(refine_exact_top_l)
+        if self._refine_exact_top_l <= 0:
+            raise ValueError("refine_exact_top_l must be greater than zero")
+        self._init = _validate_init(init)
+        self._nredo = int(nredo)
+        if self._nredo != 1:
+            raise ValueError("only nredo=1 is currently supported")
+        self._early_stopping = bool(early_stopping)
+        self._metric = _validate_metric(metric)
         self._clusterer: PQKMeans | OPQMeans | None = None
 
     def fit(
@@ -1159,6 +1408,14 @@ class Clusterer:
         return self._require_clusterer().cluster_centers_
 
     @property
+    def encoded_centers_(self) -> np.ndarray:
+        return self._require_clusterer().encoded_centers_
+
+    @property
+    def dense_centers_(self) -> np.ndarray:
+        return self._require_clusterer().dense_centers_
+
+    @property
     def inertia_history_(self) -> np.ndarray:
         return self._require_clusterer().inertia_history_
 
@@ -1178,6 +1435,10 @@ class Clusterer:
     def clusterer_(self) -> PQKMeans | OPQMeans:
         return self._require_clusterer()
 
+    @property
+    def fitted_quality_mode_(self) -> str | None:
+        return self._require_clusterer().fitted_quality_mode_
+
     def __getstate__(self) -> dict[str, Any]:
         return {
             "k": self._requested_k,
@@ -1196,6 +1457,12 @@ class Clusterer:
             "auto_k_max": self._auto_k_max,
             "auto_k_step": self._auto_k_step,
             "auto_k_sample_rows": self._auto_k_sample_rows,
+            "quality_mode": self._quality_mode,
+            "refine_exact_top_l": self._refine_exact_top_l,
+            "init": self._init,
+            "nredo": self._nredo,
+            "early_stopping": self._early_stopping,
+            "metric": self._metric,
             "clusterer": self._clusterer,
         }
 
@@ -1221,9 +1488,16 @@ class Clusterer:
         self._auto_k_max = state["auto_k_max"]
         self._auto_k_step = state["auto_k_step"]
         self._auto_k_sample_rows = state["auto_k_sample_rows"]
+        self._quality_mode = _validate_quality_mode(state.get("quality_mode", "auto"))
+        self._refine_exact_top_l = int(state.get("refine_exact_top_l", 4))
+        self._init = _validate_init(state.get("init", "pq-kmeans++"))
+        self._nredo = int(state.get("nredo", 1))
+        self._early_stopping = bool(state.get("early_stopping", False))
+        self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
         self._clusterer = state["clusterer"]
 
     def _build_clusterer(self) -> PQKMeans | OPQMeans:
+        quality_mode = "compressed" if self._fastest else self._quality_mode
         if self._opq:
             return OPQMeans(
                 k=self._requested_k,
@@ -1241,6 +1515,12 @@ class Clusterer:
                 auto_k_max=self._auto_k_max,
                 auto_k_step=self._auto_k_step,
                 auto_k_sample_rows=self._auto_k_sample_rows,
+                quality_mode=quality_mode,
+                refine_exact_top_l=self._refine_exact_top_l,
+                init=self._init,
+                nredo=self._nredo,
+                early_stopping=self._early_stopping,
+                metric=self._metric,
             )
 
         encoder = PQEncoder(
@@ -1263,6 +1543,12 @@ class Clusterer:
             auto_k_max=self._auto_k_max,
             auto_k_step=self._auto_k_step,
             auto_k_sample_rows=self._auto_k_sample_rows,
+            quality_mode=quality_mode,
+            refine_exact_top_l=self._refine_exact_top_l,
+            init=self._init,
+            nredo=self._nredo,
+            early_stopping=self._early_stopping,
+            metric=self._metric,
         )
 
     def _prepare_clusterer_for_fit(

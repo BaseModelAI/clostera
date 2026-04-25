@@ -136,6 +136,49 @@ def test_clusterer_fastest_path_remains_available() -> None:
     assert isinstance(clusterer.encoder_, clostera.PQEncoder)
     assert not isinstance(clusterer.encoder_, clostera.OPQEncoder)
     assert isinstance(clusterer.clusterer_, clostera.PQKMeans)
+    assert clusterer.fitted_quality_mode_ == "compressed"
+
+
+def test_clusterer_quality_mode_hybrid_exposes_dense_and_encoded_centers() -> None:
+    vectors, truth = synthetic_vectors(seed=53, clusters=5, points_per_cluster=144, dim=40)
+
+    clusterer = clostera.Clusterer(k=5, quality_mode="hybrid", refine_exact_top_l=4)
+    predicted = clusterer.fit_predict(vectors)
+
+    ari = adjusted_rand_score(truth, predicted)
+    assert ari > 0.95
+    assert clusterer.fitted_quality_mode_ == "hybrid"
+    assert clusterer.encoded_centers_.shape == (5, clusterer.encoder_.num_subquantizers)
+    assert clusterer.dense_centers_.shape == (5, vectors.shape[1])
+
+    restored = pickle.loads(pickle.dumps(clusterer))
+    np.testing.assert_array_equal(predicted, restored.predict(vectors))
+
+
+def test_pqkmeans_adc_mode_keeps_codes_only_workflow() -> None:
+    vectors, truth = synthetic_vectors(seed=55, clusters=4, points_per_cluster=144, dim=32)
+    encoder = clostera.PQEncoder(num_subquantizers=8, codebook_size=24, iterations=8, seed=55)
+    encoder.fit(vectors)
+    codes = encoder.transform(vectors)
+
+    clusterer = clostera.PQKMeans(
+        encoder=encoder,
+        k=4,
+        iterations=8,
+        seed=55,
+        quality_mode="adc",
+        init="pq-kmeans++",
+        nredo=1,
+        early_stopping=True,
+        metric="sqeuclidean",
+    )
+    predicted = clusterer.fit_predict(codes)
+
+    ari = adjusted_rand_score(truth, predicted)
+    assert ari > 0.9
+    assert clusterer.fitted_quality_mode_ == "adc"
+    assert clusterer.encoded_centers_.shape == (4, 8)
+    assert clusterer.dense_centers_.shape == (4, 32)
 
 
 def test_opq_encoder_defaults_to_three_iterations() -> None:
