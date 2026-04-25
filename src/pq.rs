@@ -11,7 +11,7 @@ use crate::math::{
     apply_rotation, apply_rotation_into, identity, orthogonal_procrustes, pca_quantile_indices,
     recommended_batch_rows, rotation_batch_mib,
 };
-use crate::simd::DistanceKernel;
+use crate::simd::{DistanceKernel, add_assign};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DistanceCandidate {
@@ -63,6 +63,7 @@ fn select_farthest_indices(distances: &[f32], count: usize) -> Vec<usize> {
 }
 
 const ROTATION_BATCH_MIB: usize = 32;
+const PQ_ASSIGN_CHUNK_ROWS: usize = 256;
 
 #[derive(Clone, Debug)]
 pub struct ProductQuantizer {
@@ -281,77 +282,92 @@ impl ProductQuantizer {
                 .as_slice()
                 .ok_or_else(|| invalid_argument("center matrix must be C-contiguous"))?;
             assignments
-                .par_iter_mut()
-                .zip(errors.par_iter_mut())
+                .par_chunks_mut(PQ_ASSIGN_CHUNK_ROWS)
+                .zip(errors.par_chunks_mut(PQ_ASSIGN_CHUNK_ROWS))
                 .enumerate()
-                .for_each(|(row_idx, (assignment, error))| {
-                    let row = data.row(row_idx);
-                    let subvector = row.as_slice().expect("subspace rows are contiguous");
-                    let mut best_center = 0usize;
-                    let mut best_distance = f32::INFINITY;
-                    for center_idx in 0..self.codebook_size {
-                        let start = center_idx * row_width;
-                        let stop = start + row_width;
-                        let centroid = &centers_slice[start..stop];
-                        let distance = kernel.distance(subvector, centroid);
-                        if distance < best_distance {
-                            best_distance = distance;
-                            best_center = center_idx;
+                .for_each(|(chunk_idx, (assignment_chunk, error_chunk))| {
+                    let row_start = chunk_idx * PQ_ASSIGN_CHUNK_ROWS;
+                    for lane in 0..assignment_chunk.len() {
+                        let row_idx = row_start + lane;
+                        let row = data.row(row_idx);
+                        let subvector = row.as_slice().expect("subspace rows are contiguous");
+                        let mut best_center = 0usize;
+                        let mut best_distance = f32::INFINITY;
+                        for center_idx in 0..self.codebook_size {
+                            let start = center_idx * row_width;
+                            let stop = start + row_width;
+                            let centroid = &centers_slice[start..stop];
+                            let distance = kernel.distance(subvector, centroid);
+                            if distance < best_distance {
+                                best_distance = distance;
+                                best_center = center_idx;
+                            }
                         }
+                        assignment_chunk[lane] = best_center;
+                        error_chunk[lane] = best_distance;
                     }
-                    *assignment = best_center;
-                    *error = best_distance;
                 });
 
             let (sums, counts) = assignments
-                .par_iter()
+                .par_chunks(PQ_ASSIGN_CHUNK_ROWS)
                 .enumerate()
                 .fold(
                     || {
                         (
-                            Array2::<f32>::zeros((self.codebook_size, data.ncols())),
+                            vec![0f32; self.codebook_size * row_width],
                             vec![0usize; self.codebook_size],
                         )
                     },
-                    |(mut partial_sums, mut partial_counts), (row_idx, &cluster)| {
-                        partial_counts[cluster] += 1;
-                        {
+                    |(mut partial_sums, mut partial_counts), (chunk_idx, assignment_chunk)| {
+                        let row_start = chunk_idx * PQ_ASSIGN_CHUNK_ROWS;
+                        for (lane, &cluster) in assignment_chunk.iter().enumerate() {
+                            partial_counts[cluster] += 1;
+                            let row_idx = row_start + lane;
                             let row = data.row(row_idx);
-                            let mut target = partial_sums.row_mut(cluster);
-                            target += &row;
+                            let subvector = row.as_slice().expect("subspace rows are contiguous");
+                            let target_start = cluster * row_width;
+                            add_assign(
+                                &mut partial_sums[target_start..target_start + row_width],
+                                subvector,
+                            );
                         }
                         (partial_sums, partial_counts)
                     },
                 )
-                .reduce(
-                    || {
-                        (
-                            Array2::<f32>::zeros((self.codebook_size, data.ncols())),
-                            vec![0usize; self.codebook_size],
-                        )
-                    },
+                .reduce_with(
                     |(mut left_sums, mut left_counts), (right_sums, right_counts)| {
-                        left_sums += &right_sums;
+                        add_assign(&mut left_sums, &right_sums);
                         for (left, right) in left_counts.iter_mut().zip(right_counts) {
                             *left += right;
                         }
                         (left_sums, left_counts)
                     },
-                );
+                )
+                .ok_or_else(|| invalid_argument("training data must not be empty"))?;
 
             let empty_count = counts.iter().filter(|&&count| count == 0).count();
             let farthest = select_farthest_indices(&errors, empty_count);
             let mut farthest_cursor = 0usize;
+            let centers_slice = centers
+                .as_slice_mut()
+                .ok_or_else(|| invalid_argument("center matrix must be C-contiguous"))?;
 
             for cluster in 0..self.codebook_size {
+                let center_start = cluster * row_width;
+                let center_row = &mut centers_slice[center_start..center_start + row_width];
                 if counts[cluster] == 0 {
                     let replacement = farthest[farthest_cursor];
                     farthest_cursor += 1;
-                    centers.row_mut(cluster).assign(&data.row(replacement));
+                    let row = data.row(replacement);
+                    center_row
+                        .copy_from_slice(row.as_slice().expect("subspace rows are contiguous"));
                     continue;
                 }
-                let averaged = &sums.row(cluster) / counts[cluster] as f32;
-                centers.row_mut(cluster).assign(&averaged);
+                let sum_row = &sums[center_start..center_start + row_width];
+                let scale = 1.0 / counts[cluster] as f32;
+                for (center_value, &sum_value) in center_row.iter_mut().zip(sum_row.iter()) {
+                    *center_value = sum_value * scale;
+                }
             }
         }
 
