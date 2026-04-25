@@ -94,7 +94,13 @@ def train_matrix(vectors: np.ndarray, train_rows: int) -> np.ndarray:
 def k_values(manifest: dict[str, Any], explicit_k: int | None, multipliers: list[float]) -> list[int]:
     if explicit_k is not None:
         return [int(explicit_k)]
-    true_k = int(manifest.get("num_labels") or manifest.get("classes") or manifest.get("k") or 0)
+    true_k = int(
+        manifest.get("class_count")
+        or manifest.get("num_labels")
+        or manifest.get("classes")
+        or manifest.get("k")
+        or 0
+    )
     if true_k <= 0:
         raise ValueError("pass --k when the dataset manifest does not expose a label count")
     values = {max(2, int(round(true_k * multiplier))) for multiplier in multipliers}
