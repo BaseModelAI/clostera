@@ -3,13 +3,14 @@ use std::collections::BinaryHeap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ndarray::{Array2, Array3, ArrayView1, ArrayView2, ArrayView3};
+use ndarray::{Array2, Array3, ArrayView1, ArrayView2, ArrayView3, ArrayViewMut2};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
 use crate::error::{Result, invalid_argument};
-use crate::math::{apply_rotation, argmin_slice};
+use crate::math::{apply_rotation, apply_rotation_into, argmin_slice};
+use crate::pdx::{PdxMatrix, pdx_exact_enabled};
 use crate::pq4::{
     PackedPq4Codes, QuantizedPq4LookupTables, assign_pq4_lookup_into,
     assign_pq4_lookup_quantized_reusing_into, pq4_fastscan_enabled, selected_pq4_scan_cluster,
@@ -117,6 +118,7 @@ struct AssignmentBuffers {
     labels: Vec<usize>,
     distances: Vec<f32>,
     lookup_tables: Vec<f32>,
+    centers_pq: Array2<f32>,
     pq4_quantized_lookup_tables: QuantizedPq4LookupTables,
     label_buckets: LabelBucketBuffers,
 }
@@ -127,6 +129,7 @@ impl AssignmentBuffers {
             labels: vec![0usize; rows],
             distances: vec![0.0f32; rows],
             lookup_tables: Vec::new(),
+            centers_pq: Array2::<f32>::zeros((0, 0)),
             pq4_quantized_lookup_tables: QuantizedPq4LookupTables::new(),
             label_buckets: LabelBucketBuffers::new(),
         }
@@ -162,6 +165,7 @@ pub struct PqKMeans {
     lookup_table_bytes: usize,
     init_method: InitMethod,
     early_stopping: bool,
+    spherical: bool,
     cluster_centers: Option<Array2<u8>>,
     dense_cluster_centers: Option<Array2<f32>>,
     labels: Vec<usize>,
@@ -223,6 +227,32 @@ impl PqKMeans {
         init_method: InitMethod,
         early_stopping: bool,
     ) -> Result<Self> {
+        Self::new_with_options_and_spherical(
+            codewords,
+            rotation,
+            k,
+            iterations,
+            seed,
+            verbose,
+            lookup_table_bytes,
+            init_method,
+            early_stopping,
+            false,
+        )
+    }
+
+    pub fn new_with_options_and_spherical(
+        codewords: Array3<f32>,
+        rotation: Option<Array2<f32>>,
+        k: usize,
+        iterations: usize,
+        seed: u64,
+        verbose: bool,
+        lookup_table_bytes: usize,
+        init_method: InitMethod,
+        early_stopping: bool,
+        spherical: bool,
+    ) -> Result<Self> {
         let codeword_distances = Arc::<[f32]>::from(compute_codeword_distances(codewords.view()));
         Self::with_codeword_distances_and_options(
             codewords,
@@ -235,6 +265,7 @@ impl PqKMeans {
             lookup_table_bytes,
             init_method,
             early_stopping,
+            spherical,
         )
     }
 
@@ -259,6 +290,7 @@ impl PqKMeans {
             lookup_table_bytes,
             InitMethod::FarthestFirst,
             false,
+            false,
         )
     }
 
@@ -273,6 +305,7 @@ impl PqKMeans {
         lookup_table_bytes: usize,
         init_method: InitMethod,
         early_stopping: bool,
+        spherical: bool,
     ) -> Result<Self> {
         let (m, ks, ds) = codewords.dim();
         if m == 0 || ks == 0 || ds == 0 {
@@ -310,6 +343,7 @@ impl PqKMeans {
             lookup_table_bytes,
             init_method,
             early_stopping,
+            spherical,
             cluster_centers: None,
             dense_cluster_centers: None,
             labels: Vec::new(),
@@ -391,6 +425,9 @@ impl PqKMeans {
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let center_indices = self.initialize_center_indices(codes_slice, codes.nrows())?;
         let mut centers_pq = self.decode_center_indices_to_pq(codes_slice, &center_indices)?;
+        if self.spherical {
+            self.normalize_dense_centers_in_place(&mut centers_pq)?;
+        }
         let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
         self.inertia_history.clear();
         let mut assignment = AssignmentBuffers::new(codes.nrows());
@@ -428,6 +465,9 @@ impl PqKMeans {
                     &mut centers_pq,
                     &mut assignment.label_buckets,
                 )?;
+                if self.spherical {
+                    self.normalize_dense_centers_in_place(&mut centers_pq)?;
+                }
             }
         }
 
@@ -456,9 +496,24 @@ impl PqKMeans {
         let codes_slice = codes
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let vector_slice = vectors
+            .as_slice()
+            .ok_or_else(|| invalid_argument("input vectors must be C-contiguous"))?;
         let center_indices = self.initialize_center_indices(codes_slice, codes.nrows())?;
         let mut centers_raw = self.take_raw_center_rows(vectors, &center_indices)?;
+        if self.spherical {
+            self.normalize_dense_centers_in_place(&mut centers_raw)?;
+        }
         let packed_pq4 = self.pack_pq4_codes(codes_slice, codes.nrows())?;
+        let pdx_vectors = if pdx_exact_enabled() {
+            Some(PdxMatrix::from_row_major(
+                vector_slice,
+                vectors.nrows(),
+                self.dim,
+            )?)
+        } else {
+            None
+        };
         self.inertia_history.clear();
         let mut assignment = AssignmentBuffers::new(codes.nrows());
 
@@ -469,6 +524,7 @@ impl PqKMeans {
                 centers_raw.view(),
                 refine_exact_top_l,
                 packed_pq4.as_ref(),
+                pdx_vectors.as_ref(),
                 &mut assignment,
             )?;
             let inertia = assignment
@@ -496,6 +552,9 @@ impl PqKMeans {
                     &mut centers_raw,
                     &mut assignment.label_buckets,
                 )?;
+                if self.spherical {
+                    self.normalize_dense_centers_in_place(&mut centers_raw)?;
+                }
             }
         }
 
@@ -567,7 +626,19 @@ impl PqKMeans {
         let code_slice = codes
             .as_slice()
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
+        let vector_slice = vectors
+            .as_slice()
+            .ok_or_else(|| invalid_argument("input vectors must be C-contiguous"))?;
         let packed_pq4 = self.pack_pq4_codes(code_slice, codes.nrows())?;
+        let pdx_vectors = if pdx_exact_enabled() {
+            Some(PdxMatrix::from_row_major(
+                vector_slice,
+                vectors.nrows(),
+                self.dim,
+            )?)
+        } else {
+            None
+        };
         let mut assignment = AssignmentBuffers::new(codes.nrows());
         self.assign_hybrid_into(
             codes,
@@ -575,6 +646,7 @@ impl PqKMeans {
             centers_raw.view(),
             refine_exact_top_l,
             packed_pq4.as_ref(),
+            pdx_vectors.as_ref(),
             &mut assignment,
         )?;
         Ok(assignment.into_labels())
@@ -1121,6 +1193,43 @@ impl PqKMeans {
         }
     }
 
+    fn centers_to_pq_space_reusing(
+        &self,
+        centers_raw: ArrayView2<'_, f32>,
+        mut output: ArrayViewMut2<'_, f32>,
+    ) -> Result<()> {
+        if centers_raw.nrows() != self.k || centers_raw.ncols() != self.dim {
+            return Err(invalid_argument(
+                "dense cluster center shape does not match the model",
+            ));
+        }
+        if output.nrows() != self.k || output.ncols() != self.dim {
+            return Err(invalid_argument(
+                "dense center workspace shape does not match the model",
+            ));
+        }
+        match self.rotation.as_ref() {
+            None => {
+                output.assign(&centers_raw);
+                Ok(())
+            }
+            Some(rotation) => apply_rotation_into(centers_raw, rotation.view(), output),
+        }
+    }
+
+    fn normalize_dense_centers_in_place(&self, centers: &mut Array2<f32>) -> Result<()> {
+        if centers.nrows() != self.k || centers.ncols() != self.dim {
+            return Err(invalid_argument(
+                "dense cluster center shape does not match the model",
+            ));
+        }
+        let centers_slice = centers
+            .as_slice_mut()
+            .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
+        normalize_dense_rows_in_place(centers_slice, self.dim);
+        Ok(())
+    }
+
     fn centers_from_pq_space(&self, centers_pq: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
         if centers_pq.nrows() != self.k || centers_pq.ncols() != self.dim {
             return Err(invalid_argument(
@@ -1134,6 +1243,17 @@ impl PqKMeans {
     }
 
     fn store_dense_centers_from_pq(&mut self, centers_pq: ArrayView2<'_, f32>) -> Result<()> {
+        let normalized;
+        let centers_pq = if self.spherical {
+            normalized = {
+                let mut owned = centers_pq.to_owned();
+                self.normalize_dense_centers_in_place(&mut owned)?;
+                owned
+            };
+            normalized.view()
+        } else {
+            centers_pq
+        };
         let encoded = self.encode_centers_from_pq(centers_pq)?;
         let dense = self.centers_from_pq_space(centers_pq)?;
         self.cluster_centers = Some(encoded);
@@ -1141,7 +1261,10 @@ impl PqKMeans {
         Ok(())
     }
 
-    fn store_dense_centers_raw(&mut self, centers_raw: Array2<f32>) -> Result<()> {
+    fn store_dense_centers_raw(&mut self, mut centers_raw: Array2<f32>) -> Result<()> {
+        if self.spherical {
+            self.normalize_dense_centers_in_place(&mut centers_raw)?;
+        }
         let centers_pq = self.centers_to_pq_space(centers_raw.view())?;
         let encoded = self.encode_centers_from_pq(centers_pq.view())?;
         self.cluster_centers = Some(encoded);
@@ -1321,6 +1444,7 @@ impl PqKMeans {
         centers_raw: ArrayView2<'_, f32>,
         refine_exact_top_l: usize,
         packed_pq4: Option<&PackedPq4Codes>,
+        pdx_vectors: Option<&PdxMatrix>,
         assignment: &mut AssignmentBuffers,
     ) -> Result<()> {
         let code_slice = codes
@@ -1335,20 +1459,40 @@ impl PqKMeans {
         assignment.ensure_len(codes.nrows());
         let top_l = refine_exact_top_l.min(self.k);
         if top_l >= self.k {
-            assign_exact_dense_into(
-                vector_slice,
-                centers_raw_slice,
-                vectors.nrows(),
-                self.dim,
-                self.k,
-                &mut assignment.labels,
-                &mut assignment.distances,
-            );
+            if let Some(pdx) = pdx_vectors {
+                if pdx.rows() != vectors.nrows() || pdx.dim() != self.dim {
+                    return Err(invalid_argument(
+                        "PDX exact assignment matrix does not match input vectors",
+                    ));
+                }
+                pdx.assign_l2_into(
+                    centers_raw_slice,
+                    self.k,
+                    &mut assignment.labels,
+                    &mut assignment.distances,
+                )?;
+            } else {
+                assign_exact_dense_into(
+                    vector_slice,
+                    centers_raw_slice,
+                    vectors.nrows(),
+                    self.dim,
+                    self.k,
+                    &mut assignment.labels,
+                    &mut assignment.distances,
+                );
+            }
             return Ok(());
         }
 
-        let centers_pq = self.centers_to_pq_space(centers_raw)?;
-        if self.build_dense_lookup_tables_into(centers_pq.view(), &mut assignment.lookup_tables) {
+        if assignment.centers_pq.nrows() != self.k || assignment.centers_pq.ncols() != self.dim {
+            assignment.centers_pq = Array2::<f32>::zeros((self.k, self.dim));
+        }
+        self.centers_to_pq_space_reusing(centers_raw, assignment.centers_pq.view_mut())?;
+        if self.build_dense_lookup_tables_into(
+            assignment.centers_pq.view(),
+            &mut assignment.lookup_tables,
+        ) {
             if let Some(packed) = packed_pq4 {
                 if pq4_fastscan_enabled() {
                     if assignment.pq4_quantized_lookup_tables.update_from_f32(
@@ -1419,7 +1563,8 @@ impl PqKMeans {
                 Ok(())
             }
         } else {
-            let centers_pq_slice = centers_pq
+            let centers_pq_slice = assignment
+                .centers_pq
                 .as_slice()
                 .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
             let codewords = self
@@ -1655,6 +1800,20 @@ impl LabelBuckets<'_> {
     fn rows_for(&self, cluster: usize) -> &[usize] {
         &self.rows[self.offsets[cluster]..self.offsets[cluster + 1]]
     }
+}
+
+fn normalize_dense_rows_in_place(values: &mut [f32], dim: usize) {
+    debug_assert!(dim > 0);
+    values.par_chunks_mut(dim).for_each(|row| {
+        let norm_sq = row.iter().map(|value| value * value).sum::<f32>();
+        if norm_sq <= f32::EPSILON {
+            return;
+        }
+        let inv_norm = norm_sq.sqrt().recip();
+        for value in row {
+            *value *= inv_norm;
+        }
+    });
 }
 
 fn mean_dense_center_from_vectors_into(
@@ -2493,9 +2652,11 @@ fn best_exact_candidate(
 #[cfg(test)]
 mod tests {
     use super::{
-        assign_hybrid_pq4_quantized_with_lookup, assign_hybrid_pq4_with_lookup,
-        compute_codeword_distances, compute_codeword_distances_scalar, select_farthest_rows,
+        assign_exact_dense_into, assign_hybrid_pq4_quantized_with_lookup,
+        assign_hybrid_pq4_with_lookup, compute_codeword_distances,
+        compute_codeword_distances_scalar, select_farthest_rows,
     };
+    use crate::pdx::PdxMatrix;
     use crate::pq4::{PackedPq4Codes, QuantizedPq4LookupTables};
     use ndarray::Array3;
 
@@ -2517,6 +2678,42 @@ mod tests {
             compute_codeword_distances(codewords.view()),
             compute_codeword_distances_scalar(codewords.view())
         );
+    }
+
+    #[test]
+    fn pdx_exact_assignment_matches_dense_assignment_path() {
+        let rows = 73;
+        let dim = 13;
+        let k = 9;
+        let vectors: Vec<f32> = (0..rows * dim)
+            .map(|idx| ((idx * 17 + 5) % 113) as f32 / 37.0)
+            .collect();
+        let centers: Vec<f32> = (0..k * dim)
+            .map(|idx| ((idx * 19 + 7) % 107) as f32 / 31.0)
+            .collect();
+
+        let mut dense_labels = vec![0usize; rows];
+        let mut dense_distances = vec![0.0f32; rows];
+        assign_exact_dense_into(
+            &vectors,
+            &centers,
+            rows,
+            dim,
+            k,
+            &mut dense_labels,
+            &mut dense_distances,
+        );
+
+        let pdx = PdxMatrix::from_row_major(&vectors, rows, dim).unwrap();
+        let mut pdx_labels = vec![0usize; rows];
+        let mut pdx_distances = vec![0.0f32; rows];
+        pdx.assign_l2_into(&centers, k, &mut pdx_labels, &mut pdx_distances)
+            .unwrap();
+
+        assert_eq!(pdx_labels, dense_labels);
+        for (left, right) in pdx_distances.iter().zip(dense_distances.iter()) {
+            assert!((left - right).abs() < 1.0e-5);
+        }
     }
 
     #[test]

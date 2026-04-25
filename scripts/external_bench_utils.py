@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
-import h5py
 import numpy as np
 import psutil
 
@@ -62,6 +61,8 @@ class AnnDataset:
 
 
 def load_ann_dataset(path: Path) -> AnnDataset:
+    import h5py
+
     with h5py.File(path, "r") as handle:
         train = np.asarray(handle["train"], dtype=np.float32)
         test = np.asarray(handle["test"], dtype=np.float32)

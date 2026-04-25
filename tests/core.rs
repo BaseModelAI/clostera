@@ -201,6 +201,44 @@ fn hybrid_pq4_packed_top_l_matches_direct_adc_shortlist() {
 }
 
 #[test]
+fn spherical_hybrid_keeps_dense_centers_normalized() {
+    let rows = 96;
+    let dim = 16;
+    let mut vectors = Array2::from_shape_fn((rows, dim), |(row, col)| {
+        ((row * 17 + col * 11 + 5) % 101) as f32 / 23.0 + 0.01
+    });
+    for mut row in vectors.outer_iter_mut() {
+        let norm = row.iter().map(|value| value * value).sum::<f32>().sqrt();
+        row.mapv_inplace(|value| value / norm);
+    }
+
+    let mut encoder = ProductQuantizer::new(4, 16, 5, 41, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let mut clusterer = PqKMeans::new_with_options_and_spherical(
+        encoder.codewords().unwrap().to_owned(),
+        None,
+        6,
+        5,
+        41,
+        false,
+        1 << 26,
+        InitMethod::FarthestFirst,
+        false,
+        true,
+    )
+    .unwrap();
+    clusterer
+        .fit_hybrid(codes.view(), vectors.view(), 3)
+        .unwrap();
+
+    for center in clusterer.dense_cluster_centers().unwrap().outer_iter() {
+        let norm = center.iter().map(|value| value * value).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1.0e-4, "center norm was {norm}");
+    }
+}
+
+#[test]
 fn pqkmeans_supports_configurable_initialization_methods() {
     let (vectors, _) = synthetic_vectors(29, 4, 32, 16);
     let mut encoder = ProductQuantizer::new(4, 16, 5, 29, 0).unwrap();

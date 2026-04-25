@@ -145,7 +145,7 @@ pub struct PyPqKMeans {
 #[pymethods]
 impl PyPqKMeans {
     #[new]
-    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824, rotation=None, init="farthest_first", early_stopping=false))]
+    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824, rotation=None, init="farthest_first", early_stopping=false, spherical=false))]
     fn new(
         codewords: PyReadonlyArray3<'_, f32>,
         k: usize,
@@ -156,9 +156,10 @@ impl PyPqKMeans {
         rotation: Option<PyReadonlyArray2<'_, f32>>,
         init: &str,
         early_stopping: bool,
+        spherical: bool,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: PqKMeans::new_with_options(
+            inner: PqKMeans::new_with_options_and_spherical(
                 codewords.as_array().to_owned(),
                 rotation.map(|value| value.as_array().to_owned()),
                 k,
@@ -168,6 +169,7 @@ impl PyPqKMeans {
                 lookup_table_bytes,
                 InitMethod::parse(init).map_err(to_py_err)?,
                 early_stopping,
+                spherical,
             )
             .map_err(to_py_err)?,
         })

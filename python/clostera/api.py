@@ -1168,6 +1168,7 @@ class PQKMeans:
             None if self.encoder.rotation is None else np.ascontiguousarray(self.encoder.rotation, dtype=np.float32),
             self._init,
             self._early_stopping,
+            self._metric == "cosine",
         )
 
     def _require_core(self) -> _RustPQKMeans:

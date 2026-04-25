@@ -48,6 +48,7 @@ dev = [
 benchmarks = [
   "datasets>=2.20",
   "faiss-cpu>=1.8",
+  "h5py>=3.11",
   "matplotlib>=3.9",
   "open_clip_torch>=2.24",
   "pandas>=2.2",

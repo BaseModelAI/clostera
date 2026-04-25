@@ -155,6 +155,31 @@ def test_clusterer_cosine_metric_preserves_scaled_predictions() -> None:
     np.testing.assert_array_equal(baseline, scaled)
 
 
+def test_clusterer_cosine_hybrid_uses_spherical_dense_centers() -> None:
+    vectors, truth = synthetic_vectors(seed=24, clusters=4, points_per_cluster=96, dim=32)
+    scales = np.linspace(0.5, 3.0, num=len(vectors), dtype=np.float32).reshape(-1, 1)
+
+    clusterer = clostera.Clusterer(
+        k=4,
+        metric="cosine",
+        quality_mode="hybrid",
+        refine_exact_top_l=4,
+        num_subquantizers=8,
+        codebook_size=16,
+        iterations=6,
+        seed=24,
+    )
+    predicted = clusterer.fit_predict(vectors * scales)
+
+    assert adjusted_rand_score(truth, predicted) > 0.9
+    np.testing.assert_allclose(
+        np.linalg.norm(clusterer.dense_centers_, axis=1),
+        np.ones(4, dtype=np.float32),
+        rtol=1e-4,
+        atol=1e-4,
+    )
+
+
 def test_clusterer_fit_transform_recovers_clusters_from_raw_vectors() -> None:
     vectors, truth = synthetic_vectors(seed=41, clusters=5, points_per_cluster=180, dim=40)
 

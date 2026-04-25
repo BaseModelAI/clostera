@@ -2,6 +2,7 @@
 mod autok;
 mod error;
 mod math;
+mod pdx;
 mod pq;
 mod pq4;
 mod pqkmeans;
