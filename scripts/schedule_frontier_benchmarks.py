@@ -30,6 +30,21 @@ DEFAULT_SIMD_MODES = ["auto", "avx2", "avx512"]
 
 FUTURE_LANES = [
     {
+        "name": "pdx-layout",
+        "status": "planned-tier-1",
+        "reason": "Supplement review promotes vertical raw-vector layout ahead of bound pruning; benchmark row-major vs PDX before implementing ADSampling/BSA.",
+    },
+    {
+        "name": "flashassign-raw-lloyd",
+        "status": "planned-tier-0",
+        "reason": "Fused distance+argmin is the next raw-vector and PQ-training dataflow target; current code already avoids N-by-K materialization for PQ lookup assignment.",
+    },
+    {
+        "name": "lightweight-coreset-training",
+        "status": "planned-tier-0",
+        "reason": "Replace uniform/evenly-spaced training samples only after weighted training support lands, so Bachem-style guarantees are not lost.",
+    },
+    {
         "name": "pq4-fastscan",
         "status": "benchmarkable",
         "reason": "Packed 4-bit blocked layout, quantized u8 lookup tables, and AVX2/AVX-512/NEON shuffle kernels are implemented behind CLOSTERA_PQ4_FASTSCAN.",
@@ -41,8 +56,8 @@ FUTURE_LANES = [
     },
     {
         "name": "avq-cosine",
-        "status": "planned",
-        "reason": "Requires metric-aware PQ training and cosine/dot-product objective selection.",
+        "status": "partially-implemented",
+        "reason": "Python metric='cosine' normalizes vectors through the existing engine; true spherical centroid updates and Tribase angle pruning remain planned.",
     },
     {
         "name": "soar-redundant-shortlist",
@@ -52,12 +67,22 @@ FUTURE_LANES = [
     {
         "name": "rabitq-encoder",
         "status": "planned",
-        "reason": "Requires a new Rust quantizer family and distance estimator tests.",
+        "reason": "Use Extended-RaBitQ as the primary lane, with 4-bit default plus 1-bit and 7-bit variants; requires distance estimator tests.",
     },
     {
         "name": "turboquant-encoder",
         "status": "planned",
         "reason": "Requires data-oblivious rotation/scalar quantizer implementation and ANN-to-clustering objective tests.",
+    },
+    {
+        "name": "panorama-accretive-refinement",
+        "status": "planned-tier-2",
+        "reason": "Lossless dimension pruning becomes viable after PDX layout and Stiefel/Cayley rotation support.",
+    },
+    {
+        "name": "codeq-streaming-drift",
+        "status": "planned-tier-2",
+        "reason": "Maintain per-cluster drift statistics and re-encode only affected clusters instead of rebuilding streaming indexes.",
     },
 ]
 

@@ -17,6 +17,7 @@ from ._io import (
     encode_parquet,
     estimate_training_peak_bytes,
     is_path_like,
+    normalize_float32_rows,
     parquet_num_rows,
     parquet_vector_width,
     recommend_encode_batch_rows,
@@ -107,10 +108,17 @@ def _validate_quality_mode(value: str) -> str:
 
 def _validate_metric(value: str) -> str:
     normalized = str(value).lower().replace("_", "-")
-    aliases = {"l2": "sqeuclidean", "euclidean": "sqeuclidean", "squared-l2": "sqeuclidean"}
+    aliases = {
+        "l2": "sqeuclidean",
+        "euclidean": "sqeuclidean",
+        "squared-l2": "sqeuclidean",
+        "spherical": "cosine",
+        "angular": "cosine",
+        "cos": "cosine",
+    }
     normalized = aliases.get(normalized, normalized)
-    if normalized != "sqeuclidean":
-        raise ValueError("only metric='sqeuclidean' is currently supported")
+    if normalized not in {"sqeuclidean", "cosine"}:
+        raise ValueError("metric must be one of 'sqeuclidean' or 'cosine'")
     return normalized
 
 
@@ -136,6 +144,7 @@ def _encode_array_in_batches(
     code_width: int,
     batch_rows: int,
     output_path: PathLike | None = None,
+    normalize: bool = False,
 ) -> np.ndarray:
     matrix = np.asarray(data)
     if matrix.ndim != 2:
@@ -151,7 +160,11 @@ def _encode_array_in_batches(
 
     for start in range(0, rows, batch_rows):
         end = min(start + batch_rows, rows)
-        batch = as_float32_matrix(matrix[start:end])
+        batch = (
+            normalize_float32_rows(matrix[start:end])
+            if normalize
+            else as_float32_matrix(matrix[start:end])
+        )
         encoded[start:end] = encoder_core.encode(batch)
 
     return encoded
@@ -217,6 +230,7 @@ class PQEncoder:
         iterations: int = 20,
         seed: int = 0,
         opq_iterations: int = 0,
+        metric: str = "sqeuclidean",
     ) -> None:
         self._requested_num_subquantizers = None if num_subquantizers is None else int(num_subquantizers)
         self._resolved_num_subquantizers = self._requested_num_subquantizers
@@ -225,6 +239,7 @@ class PQEncoder:
         self._iterations = int(iterations)
         self._seed = int(seed)
         self._opq_iterations = int(opq_iterations)
+        self._metric = _validate_metric(metric)
         self._core: _RustProductQuantizer | None = None
         self._is_fitted = False
         if self._requested_num_subquantizers is not None:
@@ -239,6 +254,7 @@ class PQEncoder:
         iterations: int = 20,
         seed: int = 0,
         opq_iterations: int = 0,
+        metric: str = "sqeuclidean",
     ) -> "PQEncoder":
         instance = cls.__new__(cls)
         codewords_array = np.ascontiguousarray(codewords, dtype=np.float32)
@@ -250,6 +266,7 @@ class PQEncoder:
         instance._iterations = int(iterations)
         instance._seed = int(seed)
         instance._opq_iterations = int(opq_iterations)
+        instance._metric = _validate_metric(metric)
         instance._is_fitted = True
         instance._core = _RustProductQuantizer.from_codewords(
             codewords_array,
@@ -344,6 +361,7 @@ class PQEncoder:
                 train_matrix = as_float32_matrix(matrix)
             else:
                 train_matrix = sample_array_rows(matrix, train_rows=effective_train_rows)
+        train_matrix = self._prepare_vectors(train_matrix)
         self._ensure_core_for_dim(train_matrix.shape[1])
         self._require_initialized_core().fit(train_matrix)
         self._is_fitted = True
@@ -387,9 +405,10 @@ class PQEncoder:
                 output_path=output_path,
                 column=parquet_column,
                 batch_size=effective_batch_size,
+                normalize=self._metric == "cosine",
             )
         if max_ram_bytes is None:
-            return core.encode(as_float32_matrix(data))
+            return core.encode(self._prepare_vectors(data))
 
         matrix = np.asarray(data)
         if matrix.ndim != 2:
@@ -416,6 +435,7 @@ class PQEncoder:
             code_width=self.num_subquantizers,
             batch_rows=effective_batch_rows,
             output_path=output_path,
+            normalize=self._metric == "cosine",
         )
 
     def fit_transform(
@@ -484,6 +504,10 @@ class PQEncoder:
     def opq_iterations(self) -> int:
         return self._opq_iterations
 
+    @property
+    def metric(self) -> str:
+        return self._metric
+
     def __getstate__(self) -> dict[str, Any]:
         return {
             "codewords": self.codewords,
@@ -491,6 +515,7 @@ class PQEncoder:
             "iterations": self.iterations,
             "seed": self.seed,
             "opq_iterations": self.opq_iterations,
+            "metric": self.metric,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -503,6 +528,7 @@ class PQEncoder:
         self._iterations = int(state["iterations"])
         self._seed = int(state["seed"])
         self._opq_iterations = int(state.get("opq_iterations", 0))
+        self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
         self._is_fitted = True
         self._core = _RustProductQuantizer.from_codewords(
             codewords,
@@ -520,6 +546,11 @@ class PQEncoder:
             self._seed,
             self._opq_iterations,
         )
+
+    def _prepare_vectors(self, data: object) -> np.ndarray:
+        if self._metric == "cosine":
+            return normalize_float32_rows(data)
+        return as_float32_matrix(data)
 
     def _ensure_core_for_dim(self, dim: int) -> None:
         if self._requested_num_subquantizers is not None:
@@ -555,6 +586,7 @@ class OPQEncoder(PQEncoder):
         iterations: int = 20,
         seed: int = 0,
         opq_iterations: int = 3,
+        metric: str = "sqeuclidean",
     ) -> None:
         super().__init__(
             num_subquantizers=num_subquantizers,
@@ -562,6 +594,7 @@ class OPQEncoder(PQEncoder):
             iterations=iterations,
             seed=seed,
             opq_iterations=opq_iterations,
+            metric=metric,
         )
 
     @classmethod
@@ -573,6 +606,7 @@ class OPQEncoder(PQEncoder):
         iterations: int = 20,
         seed: int = 0,
         opq_iterations: int = 3,
+        metric: str = "sqeuclidean",
     ) -> "OPQEncoder":
         return super().from_codewords(
             codewords,
@@ -580,6 +614,7 @@ class OPQEncoder(PQEncoder):
             iterations=iterations,
             seed=seed,
             opq_iterations=opq_iterations,
+            metric=metric,
         )
 
 
@@ -607,6 +642,9 @@ class PQKMeans:
         metric: str = "sqeuclidean",
     ) -> None:
         self.encoder = encoder
+        self._metric = _validate_metric(metric)
+        if self.encoder.metric != self._metric:
+            raise ValueError("PQKMeans metric must match the encoder metric")
         self._requested_k = None if k is None else int(k)
         self._iterations = int(iterations)
         self._seed = int(seed)
@@ -627,7 +665,6 @@ class PQKMeans:
         if self._nredo <= 0:
             raise ValueError("nredo must be greater than zero")
         self._early_stopping = bool(early_stopping)
-        self._metric = _validate_metric(metric)
         self._fitted_quality_mode: str | None = None
         self._selected_k: int | None = self._requested_k
         self._k_selection: dict[str, Any] | None = None
@@ -772,6 +809,10 @@ class PQKMeans:
         return self._quality_mode
 
     @property
+    def metric(self) -> str:
+        return self._metric
+
+    @property
     def fitted_quality_mode_(self) -> str | None:
         return self._fitted_quality_mode
 
@@ -864,7 +905,11 @@ class PQKMeans:
         self._init = _validate_init(state.get("init", "farthest_first"))
         self._nredo = int(state.get("nredo", 1))
         self._early_stopping = bool(state.get("early_stopping", False))
-        self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
+        self._metric = _validate_metric(
+            state.get("metric", getattr(self.encoder, "metric", "sqeuclidean"))
+        )
+        if self.encoder.metric != self._metric:
+            raise ValueError("serialized PQKMeans metric does not match the encoder metric")
         self._k_selection = state.get("k_selection")
         self._core = self._make_core(int(state["k"]))
         dense_centers = state.get("dense_centers")
@@ -957,7 +1002,10 @@ class PQKMeans:
             return None
         if np.issubdtype(array.dtype, np.integer):
             return None
-        return as_float32_matrix(array)
+        raw_vectors = as_float32_matrix(array)
+        if self._metric == "cosine":
+            return normalize_float32_rows(raw_vectors)
+        return raw_vectors
 
     def _resolve_quality_mode_for_fit(self, raw_vectors: np.ndarray | None) -> str:
         if self._quality_mode == "auto":
@@ -1216,9 +1264,12 @@ class OPQMeans(PQKMeans):
                 iterations=encoder_iterations,
                 seed=seed,
                 opq_iterations=opq_iterations,
+                metric=metric,
             )
         elif encoder.opq_iterations <= 0:
             raise ValueError("OPQMeans requires an encoder trained with opq_iterations > 0")
+        elif encoder.metric != _validate_metric(metric):
+            raise ValueError("OPQMeans metric must match the encoder metric")
 
         super().__init__(
             encoder=encoder,
@@ -1518,6 +1569,10 @@ class Clusterer:
     def fitted_quality_mode_(self) -> str | None:
         return self._require_clusterer().fitted_quality_mode_
 
+    @property
+    def metric(self) -> str:
+        return self._metric
+
     def __getstate__(self) -> dict[str, Any]:
         return {
             "k": self._requested_k,
@@ -1608,6 +1663,7 @@ class Clusterer:
             iterations=self._iterations,
             seed=self._seed,
             opq_iterations=0,
+            metric=self._metric,
         )
         return PQKMeans(
             encoder=encoder,

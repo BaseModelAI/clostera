@@ -483,7 +483,7 @@ In the API tables below, `PathLike` means a plain path string or a `pathlib.Path
 | `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
 | `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
 | `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-| `metric` | `str` | `"sqeuclidean"` | Distance metric. Only squared Euclidean is currently implemented. |
+| `metric` | `str` | `"sqeuclidean"` | Objective metric. Supported values are `"sqeuclidean"` and `"cosine"`; cosine currently uses normalized-vector clustering through the same Rust core. |
 
 ### `Clusterer.fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, `predict(...)`
 
@@ -514,6 +514,7 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `iterations` | `int` | `20` | Number of Lloyd iterations for subspace k-means training. |
 | `seed` | `int` | `0` | Deterministic seed used for initialization fallback and reproducible training behavior. |
 | `opq_iterations` | `int` | `0` | Number of OPQ refinement steps. `0` keeps plain PQ, `>0` learns an orthogonal rotation before final PQ training. |
+| `metric` | `str` | `"sqeuclidean"` | Objective metric. `"cosine"` normalizes vectors before fitting and encoding, so positive rescaling of rows preserves codes and predictions. |
 
 ### `OPQEncoder`
 
@@ -577,7 +578,7 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
 | `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
 | `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-| `metric` | `str` | `"sqeuclidean"` | Distance metric. Only squared Euclidean is currently implemented. |
+| `metric` | `str` | `"sqeuclidean"` | Objective metric. Supported values are `"sqeuclidean"` and `"cosine"`; the metric must match the encoder metric. |
 
 ### `OPQMeans`
 
@@ -606,7 +607,7 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
 | `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
 | `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-| `metric` | `str` | `"sqeuclidean"` | Distance metric. Only squared Euclidean is currently implemented. |
+| `metric` | `str` | `"sqeuclidean"` | Objective metric. Supported values are `"sqeuclidean"` and `"cosine"`; cosine currently uses normalized-vector clustering through the same Rust core. |
 
 `OPQMeans` uses the same runtime method signatures as `PQKMeans`: `fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, and `predict(...)`.
 

@@ -23,6 +23,14 @@ def as_float32_matrix(data: object) -> np.ndarray:
     return np.ascontiguousarray(matrix)
 
 
+def normalize_float32_rows(data: object) -> np.ndarray:
+    matrix = as_float32_matrix(data).copy()
+    norms = np.linalg.norm(matrix, axis=1)
+    nonzero = norms > 0.0
+    matrix[nonzero] /= norms[nonzero, None]
+    return matrix
+
+
 def as_code_matrix(data: object, width: int) -> np.ndarray:
     codes = np.asarray(data, dtype=np.uint8)
     if codes.ndim != 2:
@@ -145,6 +153,7 @@ def encode_parquet(
     output_path: PathLike | None = None,
     column: str | None = None,
     batch_size: int = 65_536,
+    normalize: bool = False,
 ) -> np.ndarray:
     total_rows = parquet_num_rows(path)
     if output_path is None:
@@ -156,6 +165,8 @@ def encode_parquet(
 
     row_offset = 0
     for batch in iter_parquet_matrices(path, column=column, batch_size=batch_size):
+        if normalize:
+            batch = normalize_float32_rows(batch)
         batch_codes = encoder_core.encode(batch)
         batch_end = row_offset + len(batch_codes)
         encoded[row_offset:batch_end] = batch_codes

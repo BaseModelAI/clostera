@@ -113,6 +113,48 @@ def test_encoder_fit_transform_matches_fit_then_transform() -> None:
     np.testing.assert_array_equal(expected_codes, actual_codes)
 
 
+def test_cosine_metric_normalizes_encoder_inputs_and_round_trips() -> None:
+    vectors, _ = synthetic_vectors(seed=20, clusters=4, points_per_cluster=96, dim=32)
+    scales = np.linspace(0.25, 4.0, num=len(vectors), dtype=np.float32).reshape(-1, 1)
+
+    encoder = clostera.PQEncoder(
+        num_subquantizers=8,
+        codebook_size=24,
+        iterations=8,
+        seed=20,
+        metric="cosine",
+    )
+    encoder.fit(vectors)
+
+    np.testing.assert_array_equal(encoder.transform(vectors), encoder.transform(vectors * scales))
+    assert encoder.metric == "cosine"
+
+    restored = pickle.loads(pickle.dumps(encoder))
+    assert restored.metric == "cosine"
+    np.testing.assert_array_equal(encoder.transform(vectors), restored.transform(vectors * scales))
+
+
+def test_clusterer_cosine_metric_preserves_scaled_predictions() -> None:
+    vectors, truth = synthetic_vectors(seed=22, clusters=4, points_per_cluster=128, dim=32)
+    scales = np.linspace(0.5, 3.0, num=len(vectors), dtype=np.float32).reshape(-1, 1)
+
+    clusterer = clostera.Clusterer(
+        k=4,
+        fastest=True,
+        metric="cosine",
+        num_subquantizers=8,
+        codebook_size=24,
+        iterations=8,
+        seed=22,
+    )
+    baseline = clusterer.fit_predict(vectors)
+    scaled = clusterer.predict(vectors * scales)
+
+    assert adjusted_rand_score(truth, baseline) > 0.9
+    assert clusterer.metric == "cosine"
+    np.testing.assert_array_equal(baseline, scaled)
+
+
 def test_clusterer_fit_transform_recovers_clusters_from_raw_vectors() -> None:
     vectors, truth = synthetic_vectors(seed=41, clusters=5, points_per_cluster=180, dim=40)
 

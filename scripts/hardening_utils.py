@@ -134,6 +134,30 @@ def read_lscpu_field(field: str) -> str | None:
     return None
 
 
+def read_cpu_flags() -> list[str]:
+    flags = read_lscpu_field("Flags") or read_lscpu_field("Features") or ""
+    return sorted({flag.strip().lower() for flag in flags.split() if flag.strip()})
+
+
+def summarize_cpu_features(flags: list[str]) -> dict[str, bool]:
+    flag_set = set(flags)
+    return {
+        "sse": "sse" in flag_set,
+        "sse2": "sse2" in flag_set,
+        "avx": "avx" in flag_set,
+        "avx2": "avx2" in flag_set,
+        "avx512f": "avx512f" in flag_set,
+        "avx512bw": "avx512bw" in flag_set,
+        "avx512vbmi": "avx512vbmi" in flag_set,
+        "avx512_vnni": "avx512_vnni" in flag_set or "avx512vnni" in flag_set,
+        "avx_vnni": "avx_vnni" in flag_set,
+        "avx512_vpopcntdq": "avx512_vpopcntdq" in flag_set or "avx512vpopcntdq" in flag_set,
+        "neon": "neon" in flag_set or "asimd" in flag_set,
+        "sve": "sve" in flag_set,
+        "sve2": "sve2" in flag_set,
+    }
+
+
 def read_memory_speed() -> str:
     commands = [
         ["sudo", "dmidecode", "-t", "memory"],
@@ -161,6 +185,7 @@ def read_memory_speed() -> str:
 
 def collect_hardware_profile(*, threads: dict[str, int], storage_path: Path) -> dict[str, Any]:
     cpu_model = read_lscpu_field("Model name") or platform.processor() or "unknown"
+    cpu_flags = read_cpu_flags()
     physical_cores = psutil.cpu_count(logical=False) or 0
     logical_cores = psutil.cpu_count(logical=True) or 0
     ram_gb = round(psutil.virtual_memory().total / (1 << 30))
@@ -169,6 +194,8 @@ def collect_hardware_profile(*, threads: dict[str, int], storage_path: Path) -> 
         storage_desc = subprocess.check_output(["df", "-h", str(storage_path)], text=True).splitlines()[-1].strip()
     return {
         "cpu_model": cpu_model,
+        "cpu_features": summarize_cpu_features(cpu_flags),
+        "cpu_flags": cpu_flags,
         "physical_cores": int(physical_cores),
         "logical_cores": int(logical_cores),
         "ram_gb": int(ram_gb),
