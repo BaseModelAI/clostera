@@ -215,6 +215,20 @@ pub fn scaled_add_assign(dst: &mut [f32], src: &[f32], scale: f32) {
 }
 
 #[inline]
+pub fn add_assign(dst: &mut [f32], src: &[f32]) {
+    debug_assert_eq!(dst.len(), src.len());
+    match selected_slice_kernel() {
+        SliceKernel::Scalar => add_assign_scalar(dst, src),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx2 => unsafe { add_assign_avx2(dst, src) },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe { add_assign_avx512(dst, src) },
+        #[cfg(target_arch = "aarch64")]
+        SliceKernel::Neon => unsafe { add_assign_neon(dst, src) },
+    }
+}
+
+#[inline]
 pub fn argmin_f32(values: &[f32]) -> (usize, f32) {
     match selected_slice_kernel() {
         SliceKernel::Scalar => argmin_scalar(values),
@@ -266,6 +280,13 @@ fn scalar_distance(left: &[f32], right: &[f32]) -> f32 {
 fn scaled_add_assign_scalar(dst: &mut [f32], src: &[f32], scale: f32) {
     for (dst_value, src_value) in dst.iter_mut().zip(src.iter()) {
         *dst_value += *src_value * scale;
+    }
+}
+
+#[inline]
+fn add_assign_scalar(dst: &mut [f32], src: &[f32]) {
+    for (dst_value, src_value) in dst.iter_mut().zip(src.iter()) {
+        *dst_value += *src_value;
     }
 }
 
@@ -582,6 +603,23 @@ unsafe fn scaled_add_assign_avx2(dst: &mut [f32], src: &[f32], scale: f32) {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn add_assign_avx2(dst: &mut [f32], src: &[f32]) {
+    use std::arch::x86_64::*;
+
+    let width = 8usize;
+    let vectorized = dst.len() / width * width;
+    for offset in (0..vectorized).step_by(width) {
+        let lhs = _mm256_loadu_ps(dst.as_ptr().add(offset));
+        let rhs = _mm256_loadu_ps(src.as_ptr().add(offset));
+        _mm256_storeu_ps(dst.as_mut_ptr().add(offset), _mm256_add_ps(lhs, rhs));
+    }
+    for offset in vectorized..dst.len() {
+        *dst.get_unchecked_mut(offset) += *src.get_unchecked(offset);
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 unsafe fn scaled_add_assign_avx512(dst: &mut [f32], src: &[f32], scale: f32) {
     use std::arch::x86_64::*;
@@ -597,6 +635,23 @@ unsafe fn scaled_add_assign_avx512(dst: &mut [f32], src: &[f32], scale: f32) {
     }
     for offset in vectorized..dst.len() {
         *dst.get_unchecked_mut(offset) += *src.get_unchecked(offset) * scale;
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn add_assign_avx512(dst: &mut [f32], src: &[f32]) {
+    use std::arch::x86_64::*;
+
+    let width = 16usize;
+    let vectorized = dst.len() / width * width;
+    for offset in (0..vectorized).step_by(width) {
+        let lhs = _mm512_loadu_ps(dst.as_ptr().add(offset));
+        let rhs = _mm512_loadu_ps(src.as_ptr().add(offset));
+        _mm512_storeu_ps(dst.as_mut_ptr().add(offset), _mm512_add_ps(lhs, rhs));
+    }
+    for offset in vectorized..dst.len() {
+        *dst.get_unchecked_mut(offset) += *src.get_unchecked(offset);
     }
 }
 
@@ -833,6 +888,47 @@ unsafe fn scaled_add_assign_neon(dst: &mut [f32], src: &[f32], scale: f32) {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+unsafe fn add_assign_neon(dst: &mut [f32], src: &[f32]) {
+    use std::arch::aarch64::*;
+
+    let width = 4usize;
+    let unrolled = dst.len() / (width * 4) * (width * 4);
+    let vectorized = dst.len() / width * width;
+    for offset in (0..unrolled).step_by(width * 4) {
+        let lhs0 = vld1q_f32(dst.as_ptr().add(offset));
+        let rhs0 = vld1q_f32(src.as_ptr().add(offset));
+        vst1q_f32(dst.as_mut_ptr().add(offset), vaddq_f32(lhs0, rhs0));
+
+        let lhs1 = vld1q_f32(dst.as_ptr().add(offset + width));
+        let rhs1 = vld1q_f32(src.as_ptr().add(offset + width));
+        vst1q_f32(dst.as_mut_ptr().add(offset + width), vaddq_f32(lhs1, rhs1));
+
+        let lhs2 = vld1q_f32(dst.as_ptr().add(offset + width * 2));
+        let rhs2 = vld1q_f32(src.as_ptr().add(offset + width * 2));
+        vst1q_f32(
+            dst.as_mut_ptr().add(offset + width * 2),
+            vaddq_f32(lhs2, rhs2),
+        );
+
+        let lhs3 = vld1q_f32(dst.as_ptr().add(offset + width * 3));
+        let rhs3 = vld1q_f32(src.as_ptr().add(offset + width * 3));
+        vst1q_f32(
+            dst.as_mut_ptr().add(offset + width * 3),
+            vaddq_f32(lhs3, rhs3),
+        );
+    }
+    for offset in (unrolled..vectorized).step_by(width) {
+        let lhs = vld1q_f32(dst.as_ptr().add(offset));
+        let rhs = vld1q_f32(src.as_ptr().add(offset));
+        vst1q_f32(dst.as_mut_ptr().add(offset), vaddq_f32(lhs, rhs));
+    }
+    for offset in vectorized..dst.len() {
+        *dst.get_unchecked_mut(offset) += *src.get_unchecked(offset);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 unsafe fn argmin_neon(values: &[f32]) -> (usize, f32) {
     use std::arch::aarch64::*;
 
@@ -917,7 +1013,7 @@ unsafe fn select_lookup_min_neon(
 #[cfg(test)]
 mod tests {
     use super::{
-        DistanceKernel, argmin_f32, argmin_scalar, scalar_distance, scaled_add_assign,
+        DistanceKernel, add_assign, argmin_f32, argmin_scalar, scalar_distance, scaled_add_assign,
         select_lookup_min, select_lookup_min_scalar,
     };
 
@@ -1009,6 +1105,24 @@ mod tests {
                 *dst_value += *src_value * scale;
             }
             scaled_add_assign(&mut actual, &src, scale);
+            assert_slices_close(&actual, &expected, 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn add_assign_matches_scalar_for_irregular_lengths() {
+        for len in [3usize, 5, 7, 9, 15, 17, 24, 31, 47, 65, 96] {
+            let mut actual = (0..len)
+                .map(|idx| ((idx * 19 + 5) % 23) as f32 / 11.0)
+                .collect::<Vec<_>>();
+            let src = (0..len)
+                .map(|idx| ((idx * 13 + 7) % 29) as f32 / 17.0)
+                .collect::<Vec<_>>();
+            let mut expected = actual.clone();
+            for (dst_value, src_value) in expected.iter_mut().zip(src.iter()) {
+                *dst_value += *src_value;
+            }
+            add_assign(&mut actual, &src);
             assert_slices_close(&actual, &expected, 1.0e-6);
         }
     }
