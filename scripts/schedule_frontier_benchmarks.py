@@ -12,12 +12,15 @@ from typing import Any
 DEFAULT_VARIANTS = [
     "fastest+speed-wins",
     "fastest+pq4",
+    "fastest+pq4-fastscan",
     "quality+adc",
     "quality+adc+pq4",
+    "quality+adc+pq4-fastscan",
     "quality+adc+nredo",
     "quality+hybrid-L2",
     "quality+hybrid-L4",
     "quality+hybrid-L4+pq4",
+    "quality+hybrid-L4+pq4-fastscan",
     "quality+hybrid-L8",
     "quality+hybrid-L16",
 ]
@@ -28,8 +31,8 @@ DEFAULT_SIMD_MODES = ["auto", "avx2", "avx512"]
 FUTURE_LANES = [
     {
         "name": "pq4-fastscan",
-        "status": "packed-layout-benchmarkable",
-        "reason": "Packed 4-bit blocked code layout and scalar lookup lane are benchmarkable; quantized register-resident scan kernels remain next.",
+        "status": "benchmarkable",
+        "reason": "Packed 4-bit blocked layout, quantized u8 lookup tables, and AVX2/AVX-512/NEON shuffle kernels are implemented behind CLOSTERA_PQ4_FASTSCAN.",
     },
     {
         "name": "pq4-fastscan+hybrid",

@@ -138,6 +138,16 @@ def variant_config(variant: str) -> dict[str, Any]:
             "codebook_size": 16,
             "num_subquantizers_factor": 2,
         }
+    if variant == "fastest+pq4-fastscan":
+        return {
+            "opq_iterations": 0,
+            "quality_mode": "compressed",
+            "top_l": 1,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+            "pq4_fastscan": True,
+        }
     if variant == "clostera-quality":
         return {"opq_iterations": None, "quality_mode": "compressed", "top_l": 1, "nredo": 1}
     if variant in {"quality-adc", "quality+adc"}:
@@ -153,6 +163,16 @@ def variant_config(variant: str) -> dict[str, Any]:
             "codebook_size": 16,
             "num_subquantizers_factor": 2,
         }
+    if variant == "quality+adc+pq4-fastscan":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "adc",
+            "top_l": 1,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+            "pq4_fastscan": True,
+        }
     if variant.startswith("quality+hybrid-L") and variant.endswith("+pq4"):
         top_l = int(variant.removeprefix("quality+hybrid-L").removesuffix("+pq4"))
         return {
@@ -162,6 +182,17 @@ def variant_config(variant: str) -> dict[str, Any]:
             "nredo": 1,
             "codebook_size": 16,
             "num_subquantizers_factor": 2,
+        }
+    if variant.startswith("quality+hybrid-L") and variant.endswith("+pq4-fastscan"):
+        top_l = int(variant.removeprefix("quality+hybrid-L").removesuffix("+pq4-fastscan"))
+        return {
+            "opq_iterations": None,
+            "quality_mode": "hybrid",
+            "top_l": top_l,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+            "pq4_fastscan": True,
         }
     for prefix in ("quality-hybrid-L", "quality+hybrid-L"):
         if variant.startswith(prefix):
@@ -260,6 +291,7 @@ def build_runner(
     quality_mode = str(config["quality_mode"])
     top_l = int(config["top_l"])
     nredo = int(config["nredo"])
+    pq4_fastscan = bool(config.get("pq4_fastscan", False))
     variant_num_subquantizers, variant_codebook_size = variant_codec_settings(
         config,
         dim=int(vectors.shape[1]),
@@ -268,79 +300,91 @@ def build_runner(
     )
 
     def run() -> dict[str, Any]:
-        encoder = clostera.PQEncoder(
-            num_subquantizers=variant_num_subquantizers,
-            codebook_size=variant_codebook_size,
-            iterations=pq_iterations,
-            seed=seed,
-            opq_iterations=variant_opq_iterations,
-        )
-        _encoder, pq_fit_seconds, fit_peak = timed_call(encoder.fit, train)
-
-        codes_path = temp_codes_path(f"{variant}-")
-        codes: np.ndarray | None = None
+        previous_fastscan = os.environ.get("CLOSTERA_PQ4_FASTSCAN")
+        if pq4_fastscan:
+            os.environ["CLOSTERA_PQ4_FASTSCAN"] = "1"
+        else:
+            os.environ.pop("CLOSTERA_PQ4_FASTSCAN", None)
         try:
-            codes, encode_seconds, encode_peak = timed_call(
-                encoder.transform,
-                vectors,
-                batch_size=batch_rows,
-                output_path=codes_path,
-            )
-            clusterer = clostera.PQKMeans(
-                encoder=encoder,
-                k=k,
-                iterations=cluster_iterations,
+            encoder = clostera.PQEncoder(
+                num_subquantizers=variant_num_subquantizers,
+                codebook_size=variant_codebook_size,
+                iterations=pq_iterations,
                 seed=seed,
-                quality_mode=quality_mode,
-                refine_exact_top_l=top_l,
-                nredo=nredo,
+                opq_iterations=variant_opq_iterations,
             )
-            raw_vectors = np.ascontiguousarray(vectors, dtype=np.float32) if quality_mode == "hybrid" else None
-            clusterer._prepare_core_for_fit(codes)
-            labels, cluster_seconds, cluster_peak = timed_call(clusterer._fit_predict_core, codes, raw_vectors)
-            labels = np.asarray(labels, dtype=np.int64)
-            sample_vectors = np.ascontiguousarray(vectors[sample_rows], dtype=np.float32)
-            sample_truth = np.asarray(truth[sample_rows], dtype=np.int64)
-            sample_codes = np.asarray(codes[sample_rows], dtype=np.uint8)
-            sample_labels = np.asarray(labels[sample_rows], dtype=np.int64)
-            dense_centers = np.asarray(clusterer.dense_centers_, dtype=np.float32)
-            encoded_centers = np.asarray(clusterer.encoded_centers_, dtype=np.uint8)
-            payload = {
-                "variant": variant,
-                "quality_mode": quality_mode,
-                "refine_exact_top_l": top_l,
-                "nredo": nredo,
-                "num_subquantizers": int(variant_num_subquantizers),
-                "codebook_size": int(variant_codebook_size),
-                "pq_bits": int(np.log2(variant_codebook_size)) if variant_codebook_size > 0 else 0,
-                "packed_pq4_assignment": bool(variant_codebook_size == 16),
-                "k": int(k),
-                "pq_fit_seconds": float(pq_fit_seconds),
-                "encode_seconds": float(encode_seconds),
-                "cluster_seconds": float(cluster_seconds),
-                "end_to_end_seconds": float(pq_fit_seconds + encode_seconds + cluster_seconds),
-                "peak_rss_bytes": int(max(fit_peak, encode_peak, cluster_peak)),
-                "reconstruction_mse": reconstruction_mse(encoder, sample_vectors, batch_rows),
-                "exact_inertia": inertia_from_assignments(sample_vectors, dense_centers, sample_labels),
-                "compressed_inertia": encoded_center_compressed_inertia(
+            _encoder, pq_fit_seconds, fit_peak = timed_call(encoder.fit, train)
+
+            codes_path = temp_codes_path(f"{variant}-")
+            codes: np.ndarray | None = None
+            try:
+                codes, encode_seconds, encode_peak = timed_call(
+                    encoder.transform,
+                    vectors,
+                    batch_size=batch_rows,
+                    output_path=codes_path,
+                )
+                clusterer = clostera.PQKMeans(
                     encoder=encoder,
-                    sample_codes=sample_codes,
-                    encoded_centers=encoded_centers,
-                    labels=sample_labels,
-                ),
-                "top_l_recall": top_l_recall(
-                    encoder=encoder,
-                    sample_vectors=sample_vectors,
-                    sample_codes=sample_codes,
-                    dense_centers=dense_centers,
-                    top_l=top_l,
-                ),
-            }
-            payload.update(cluster_size_stats(labels, k))
-            payload.update(clustering_quality(sample_truth, sample_labels))
-            return payload
+                    k=k,
+                    iterations=cluster_iterations,
+                    seed=seed,
+                    quality_mode=quality_mode,
+                    refine_exact_top_l=top_l,
+                    nredo=nredo,
+                )
+                raw_vectors = np.ascontiguousarray(vectors, dtype=np.float32) if quality_mode == "hybrid" else None
+                clusterer._prepare_core_for_fit(codes)
+                labels, cluster_seconds, cluster_peak = timed_call(clusterer._fit_predict_core, codes, raw_vectors)
+                labels = np.asarray(labels, dtype=np.int64)
+                sample_vectors = np.ascontiguousarray(vectors[sample_rows], dtype=np.float32)
+                sample_truth = np.asarray(truth[sample_rows], dtype=np.int64)
+                sample_codes = np.asarray(codes[sample_rows], dtype=np.uint8)
+                sample_labels = np.asarray(labels[sample_rows], dtype=np.int64)
+                dense_centers = np.asarray(clusterer.dense_centers_, dtype=np.float32)
+                encoded_centers = np.asarray(clusterer.encoded_centers_, dtype=np.uint8)
+                payload = {
+                    "variant": variant,
+                    "quality_mode": quality_mode,
+                    "refine_exact_top_l": top_l,
+                    "nredo": nredo,
+                    "num_subquantizers": int(variant_num_subquantizers),
+                    "codebook_size": int(variant_codebook_size),
+                    "pq_bits": int(np.log2(variant_codebook_size)) if variant_codebook_size > 0 else 0,
+                    "packed_pq4_assignment": bool(variant_codebook_size == 16),
+                    "pq4_fastscan": bool(pq4_fastscan),
+                    "k": int(k),
+                    "pq_fit_seconds": float(pq_fit_seconds),
+                    "encode_seconds": float(encode_seconds),
+                    "cluster_seconds": float(cluster_seconds),
+                    "end_to_end_seconds": float(pq_fit_seconds + encode_seconds + cluster_seconds),
+                    "peak_rss_bytes": int(max(fit_peak, encode_peak, cluster_peak)),
+                    "reconstruction_mse": reconstruction_mse(encoder, sample_vectors, batch_rows),
+                    "exact_inertia": inertia_from_assignments(sample_vectors, dense_centers, sample_labels),
+                    "compressed_inertia": encoded_center_compressed_inertia(
+                        encoder=encoder,
+                        sample_codes=sample_codes,
+                        encoded_centers=encoded_centers,
+                        labels=sample_labels,
+                    ),
+                    "top_l_recall": top_l_recall(
+                        encoder=encoder,
+                        sample_vectors=sample_vectors,
+                        sample_codes=sample_codes,
+                        dense_centers=dense_centers,
+                        top_l=top_l,
+                    ),
+                }
+                payload.update(cluster_size_stats(labels, k))
+                payload.update(clustering_quality(sample_truth, sample_labels))
+                return payload
+            finally:
+                cleanup_memmap_array(codes, codes_path)
         finally:
-            cleanup_memmap_array(codes, codes_path)
+            if previous_fastscan is None:
+                os.environ.pop("CLOSTERA_PQ4_FASTSCAN", None)
+            else:
+                os.environ["CLOSTERA_PQ4_FASTSCAN"] = previous_fastscan
 
     return run
 

@@ -10,7 +10,10 @@ use rayon::prelude::*;
 
 use crate::error::{Result, invalid_argument};
 use crate::math::{apply_rotation, argmin_slice};
-use crate::pq4::{PackedPq4Codes, assign_pq4_lookup};
+use crate::pq4::{
+    PackedPq4Codes, QuantizedPq4LookupTables, assign_pq4_lookup, assign_pq4_lookup_quantized,
+    pq4_fastscan_enabled, selected_pq4_scan_cluster,
+};
 use crate::simd::{DistanceKernel, scaled_add_assign, select_lookup_min};
 
 const EARLY_STOPPING_MIN_ITERATIONS: usize = 3;
@@ -732,7 +735,12 @@ impl PqKMeans {
             }
             let eval_start = profile.enabled.then(Instant::now);
             let result = if let Some(packed) = packed_pq4 {
-                assign_pq4_lookup(packed, &lookup_tables, self.k)
+                if pq4_fastscan_enabled() {
+                    assign_pq4_lookup_quantized(packed, &lookup_tables, self.k)
+                        .unwrap_or_else(|| assign_pq4_lookup(packed, &lookup_tables, self.k))
+                } else {
+                    assign_pq4_lookup(packed, &lookup_tables, self.k)
+                }
             } else {
                 assign_with_lookup(
                     code_slice,
@@ -1109,7 +1117,12 @@ impl PqKMeans {
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
         if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq) {
             if let Some(packed) = packed_pq4 {
-                Ok(assign_pq4_lookup(packed, &lookup_tables, self.k))
+                if pq4_fastscan_enabled() {
+                    Ok(assign_pq4_lookup_quantized(packed, &lookup_tables, self.k)
+                        .unwrap_or_else(|| assign_pq4_lookup(packed, &lookup_tables, self.k)))
+                } else {
+                    Ok(assign_pq4_lookup(packed, &lookup_tables, self.k))
+                }
             } else {
                 Ok(assign_with_lookup(
                     code_slice,
@@ -1169,17 +1182,48 @@ impl PqKMeans {
         let centers_pq = self.centers_to_pq_space(centers_raw)?;
         if let Some(lookup_tables) = self.build_dense_lookup_tables(centers_pq.view()) {
             if let Some(packed) = packed_pq4 {
-                Ok(assign_hybrid_pq4_with_lookup(
-                    packed,
-                    vector_slice,
-                    centers_raw_slice,
-                    &lookup_tables,
-                    codes.nrows(),
-                    self.num_subquantizers,
-                    self.dim,
-                    self.k,
-                    top_l,
-                ))
+                if pq4_fastscan_enabled() {
+                    if let Some(quantized) = QuantizedPq4LookupTables::from_f32(
+                        &lookup_tables,
+                        self.num_subquantizers,
+                        self.k,
+                    ) {
+                        Ok(assign_hybrid_pq4_quantized_with_lookup(
+                            packed,
+                            &quantized,
+                            vector_slice,
+                            centers_raw_slice,
+                            codes.nrows(),
+                            self.dim,
+                            self.k,
+                            top_l,
+                        ))
+                    } else {
+                        Ok(assign_hybrid_pq4_with_lookup(
+                            packed,
+                            vector_slice,
+                            centers_raw_slice,
+                            &lookup_tables,
+                            codes.nrows(),
+                            self.num_subquantizers,
+                            self.dim,
+                            self.k,
+                            top_l,
+                        ))
+                    }
+                } else {
+                    Ok(assign_hybrid_pq4_with_lookup(
+                        packed,
+                        vector_slice,
+                        centers_raw_slice,
+                        &lookup_tables,
+                        codes.nrows(),
+                        self.num_subquantizers,
+                        self.dim,
+                        self.k,
+                        top_l,
+                    ))
+                }
             } else {
                 Ok(assign_hybrid_with_lookup(
                     code_slice,
@@ -1820,6 +1864,64 @@ fn assign_hybrid_pq4_with_lookup(
     (labels, distances)
 }
 
+fn assign_hybrid_pq4_quantized_with_lookup(
+    packed: &PackedPq4Codes,
+    quantized: &QuantizedPq4LookupTables,
+    vectors: &[f32],
+    centers_raw: &[f32],
+    rows: usize,
+    dim: usize,
+    k: usize,
+    top_l: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let kernel = DistanceKernel::for_subdim(dim);
+    let scan_cluster = selected_pq4_scan_cluster();
+    let mut labels = vec![0usize; rows];
+    let mut distances = vec![0.0f32; rows];
+    labels
+        .par_chunks_mut(crate::pq4::PQ4_BLOCK_ROWS)
+        .zip(distances.par_chunks_mut(crate::pq4::PQ4_BLOCK_ROWS))
+        .enumerate()
+        .for_each(|(block, (label_block, distance_block))| {
+            let mut candidates_by_lane: Vec<Vec<ClusterCandidate>> = (0..label_block.len())
+                .map(|_| Vec::with_capacity(top_l))
+                .collect();
+            let mut scores = [0u16; crate::pq4::PQ4_BLOCK_ROWS];
+
+            for cluster in 0..k {
+                unsafe {
+                    scan_cluster(packed, quantized, block, cluster, &mut scores);
+                }
+                for lane in 0..label_block.len() {
+                    push_top_candidate(
+                        &mut candidates_by_lane[lane],
+                        top_l,
+                        ClusterCandidate {
+                            cluster,
+                            distance: scores[lane] as f32,
+                        },
+                    );
+                }
+            }
+
+            for lane in 0..label_block.len() {
+                sort_candidates(&mut candidates_by_lane[lane]);
+                let row = block * crate::pq4::PQ4_BLOCK_ROWS + lane;
+                let vector_row = &vectors[row * dim..(row + 1) * dim];
+                let (best_label, best_distance) = best_exact_candidate(
+                    vector_row,
+                    centers_raw,
+                    dim,
+                    &candidates_by_lane[lane],
+                    kernel,
+                );
+                label_block[lane] = best_label;
+                distance_block[lane] = best_distance;
+            }
+        });
+    (labels, distances)
+}
+
 fn assign_hybrid_direct_adc(
     codes: &[u8],
     vectors: &[f32],
@@ -1920,8 +2022,10 @@ fn best_exact_candidate(
 #[cfg(test)]
 mod tests {
     use super::{
+        assign_hybrid_pq4_quantized_with_lookup, assign_hybrid_pq4_with_lookup,
         compute_codeword_distances, compute_codeword_distances_scalar, select_farthest_rows,
     };
+    use crate::pq4::{PackedPq4Codes, QuantizedPq4LookupTables};
     use ndarray::Array3;
 
     #[test]
@@ -1941,6 +2045,47 @@ mod tests {
         assert_eq!(
             compute_codeword_distances(codewords.view()),
             compute_codeword_distances_scalar(codewords.view())
+        );
+    }
+
+    #[test]
+    fn quantized_pq4_hybrid_shortlist_matches_exact_for_u8_lut_values() {
+        let rows = 41;
+        let num_subquantizers = 5;
+        let dim = 10;
+        let k = 7;
+        let top_l = 3;
+        let codes: Vec<u8> = (0..rows * num_subquantizers)
+            .map(|idx| ((idx * 7 + 2) % 16) as u8)
+            .collect();
+        let vectors: Vec<f32> = (0..rows * dim)
+            .map(|idx| ((idx * 13 + 5) % 101) as f32 / 31.0)
+            .collect();
+        let centers: Vec<f32> = (0..k * dim)
+            .map(|idx| ((idx * 11 + 3) % 89) as f32 / 29.0)
+            .collect();
+        let lookup_tables: Vec<f32> = (0..num_subquantizers * 16 * k)
+            .map(|idx| (idx % 256) as f32)
+            .collect();
+        let packed = PackedPq4Codes::pack(&codes, rows, num_subquantizers).unwrap();
+        let quantized =
+            QuantizedPq4LookupTables::from_f32(&lookup_tables, num_subquantizers, k).unwrap();
+
+        assert_eq!(
+            assign_hybrid_pq4_quantized_with_lookup(
+                &packed, &quantized, &vectors, &centers, rows, dim, k, top_l,
+            ),
+            assign_hybrid_pq4_with_lookup(
+                &packed,
+                &vectors,
+                &centers,
+                &lookup_tables,
+                rows,
+                num_subquantizers,
+                dim,
+                k,
+                top_l,
+            )
         );
     }
 }

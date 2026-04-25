@@ -1,6 +1,6 @@
 {
   "label": "frontier-pq4-first3-20260425",
-  "created_at_utc": "2026-04-25T20:27:09.694965+00:00",
+  "created_at_utc": "2026-04-25T20:35:50.701711+00:00",
   "host": "szymon3",
   "threads": 128,
   "taskset": "0-127",
@@ -20,16 +20,19 @@
       "variants": [
         "fastest+speed-wins",
         "fastest+pq4",
+        "fastest+pq4-fastscan",
         "quality+adc",
         "quality+adc+pq4",
+        "quality+adc+pq4-fastscan",
         "quality+adc+nredo",
         "quality+hybrid-L2",
         "quality+hybrid-L4",
         "quality+hybrid-L4+pq4",
+        "quality+hybrid-L4+pq4-fastscan",
         "quality+hybrid-L8",
         "quality+hybrid-L16"
       ],
-      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=auto VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --output-json /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-auto.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-auto.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode auto --variants fastest+speed-wins,fastest+pq4,quality+adc,quality+adc+pq4,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L8,quality+hybrid-L16 > /data/jack.dabrowski/clostera/logs/frontier-pq4-first3-20260425-auto.log 2>&1"
+      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=auto VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --output-json /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-auto.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-auto.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode auto --variants fastest+speed-wins,fastest+pq4,fastest+pq4-fastscan,quality+adc,quality+adc+pq4,quality+adc+pq4-fastscan,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L4+pq4-fastscan,quality+hybrid-L8,quality+hybrid-L16 > /data/jack.dabrowski/clostera/logs/frontier-pq4-first3-20260425-auto.log 2>&1"
     },
     {
       "name": "frontier-pq4-first3-20260425-avx2",
@@ -42,16 +45,19 @@
       "variants": [
         "fastest+speed-wins",
         "fastest+pq4",
+        "fastest+pq4-fastscan",
         "quality+adc",
         "quality+adc+pq4",
+        "quality+adc+pq4-fastscan",
         "quality+adc+nredo",
         "quality+hybrid-L2",
         "quality+hybrid-L4",
         "quality+hybrid-L4+pq4",
+        "quality+hybrid-L4+pq4-fastscan",
         "quality+hybrid-L8",
         "quality+hybrid-L16"
       ],
-      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=avx2 VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --output-json /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx2.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx2.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode avx2 --variants fastest+speed-wins,fastest+pq4,quality+adc,quality+adc+pq4,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L8,quality+hybrid-L16 > /data/jack.dabrowski/clostera/logs/frontier-pq4-first3-20260425-avx2.log 2>&1"
+      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=avx2 VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --output-json /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx2.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx2.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode avx2 --variants fastest+speed-wins,fastest+pq4,fastest+pq4-fastscan,quality+adc,quality+adc+pq4,quality+adc+pq4-fastscan,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L4+pq4-fastscan,quality+hybrid-L8,quality+hybrid-L16 > /data/jack.dabrowski/clostera/logs/frontier-pq4-first3-20260425-avx2.log 2>&1"
     },
     {
       "name": "frontier-pq4-first3-20260425-avx512",
@@ -64,23 +70,26 @@
       "variants": [
         "fastest+speed-wins",
         "fastest+pq4",
+        "fastest+pq4-fastscan",
         "quality+adc",
         "quality+adc+pq4",
+        "quality+adc+pq4-fastscan",
         "quality+adc+nredo",
         "quality+hybrid-L2",
         "quality+hybrid-L4",
         "quality+hybrid-L4+pq4",
+        "quality+hybrid-L4+pq4-fastscan",
         "quality+hybrid-L8",
         "quality+hybrid-L16"
       ],
-      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=avx512 VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --output-json /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx512.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx512.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode avx512 --variants fastest+speed-wins,fastest+pq4,quality+adc,quality+adc+pq4,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L8,quality+hybrid-L16 > /data/jack.dabrowski/clostera/logs/frontier-pq4-first3-20260425-avx512.log 2>&1"
+      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=avx512 VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --output-json /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx512.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-pq4-first3-20260425-avx512.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode avx512 --variants fastest+speed-wins,fastest+pq4,fastest+pq4-fastscan,quality+adc,quality+adc+pq4,quality+adc+pq4-fastscan,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L4+pq4-fastscan,quality+hybrid-L8,quality+hybrid-L16 > /data/jack.dabrowski/clostera/logs/frontier-pq4-first3-20260425-avx512.log 2>&1"
     }
   ],
   "future_lanes": [
     {
       "name": "pq4-fastscan",
-      "status": "packed-layout-benchmarkable",
-      "reason": "Packed 4-bit blocked code layout and scalar lookup lane are benchmarkable; quantized register-resident scan kernels remain next."
+      "status": "benchmarkable",
+      "reason": "Packed 4-bit blocked layout, quantized u8 lookup tables, and AVX2/AVX-512/NEON shuffle kernels are implemented behind CLOSTERA_PQ4_FASTSCAN."
     },
     {
       "name": "pq4-fastscan+hybrid",
