@@ -1,0 +1,18 @@
+{
+  "cpu_model": "AMD EPYC 9575F 64-Core Processor",
+  "physical_cores": 128,
+  "logical_cores": 256,
+  "ram_gb": 2267,
+  "ram_speed": "5600 MT/s",
+  "storage": "/dev/sda         28T   18T  9.0T  67% /data",
+  "os": "Linux 6.8.0-106-generic",
+  "blas_backend": "OpenBLAS",
+  "threads": {
+    "blas": 128,
+    "omp": 128,
+    "rayon": 128
+  },
+  "cpu_governor": "performance",
+  "turbo_boost": "enabled",
+  "date_utc": "2026-04-25T20:38:07Z"
+}
