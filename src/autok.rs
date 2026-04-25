@@ -8,6 +8,7 @@ use crate::error::{Result, invalid_argument};
 use crate::pqkmeans::{PqKMeans, compute_codeword_distances, distance_index};
 
 const EPSILON: f64 = 1.0e-12;
+const AUTOK_ASSIGN_CHUNK_ROWS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoKMethod {
@@ -269,26 +270,33 @@ fn summarize_assignments(
     let mut best_distances = vec![0.0f32; codes.nrows()];
     let mut second_best_distances = vec![0.0f32; codes.nrows()];
     labels
-        .par_iter_mut()
-        .zip(best_distances.par_iter_mut())
-        .zip(second_best_distances.par_iter_mut())
-        .zip(code_slice.par_chunks(num_subquantizers).take(codes.nrows()))
+        .par_chunks_mut(AUTOK_ASSIGN_CHUNK_ROWS)
+        .zip(best_distances.par_chunks_mut(AUTOK_ASSIGN_CHUNK_ROWS))
+        .zip(second_best_distances.par_chunks_mut(AUTOK_ASSIGN_CHUNK_ROWS))
+        .enumerate()
         .for_each_init(
             || vec![0.0f32; k],
-            |buffer, (((label, best_distance), second_best_distance), code_row)| {
-                let first_offset = (code_row[0] as usize) * k;
-                buffer.copy_from_slice(&lookup_tables[first_offset..first_offset + k]);
-                for subspace in 1..num_subquantizers {
-                    let row_offset = (subspace * codebook_size + code_row[subspace] as usize) * k;
-                    for cluster in 0..k {
-                        buffer[cluster] += lookup_tables[row_offset + cluster];
+            |buffer, (chunk_idx, ((label_chunk, best_chunk), second_chunk))| {
+                let row_start = chunk_idx * AUTOK_ASSIGN_CHUNK_ROWS;
+                for lane in 0..label_chunk.len() {
+                    let row_idx = row_start + lane;
+                    let code_row =
+                        &code_slice[row_idx * num_subquantizers..(row_idx + 1) * num_subquantizers];
+                    let first_offset = (code_row[0] as usize) * k;
+                    buffer.copy_from_slice(&lookup_tables[first_offset..first_offset + k]);
+                    for subspace in 1..num_subquantizers {
+                        let row_offset =
+                            (subspace * codebook_size + code_row[subspace] as usize) * k;
+                        for cluster in 0..k {
+                            buffer[cluster] += lookup_tables[row_offset + cluster];
+                        }
                     }
-                }
 
-                let (best_label, best_value, second_value) = best_two(buffer);
-                *label = best_label;
-                *best_distance = best_value;
-                *second_best_distance = second_value;
+                    let (best_label, best_value, second_value) = best_two(buffer);
+                    label_chunk[lane] = best_label;
+                    best_chunk[lane] = best_value;
+                    second_chunk[lane] = second_value;
+                }
             },
         );
 

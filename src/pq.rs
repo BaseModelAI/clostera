@@ -449,27 +449,34 @@ impl ProductQuantizer {
         let kernel = DistanceKernel::for_subdim(subdim);
 
         output_slice
-            .par_chunks_mut(self.num_subquantizers)
+            .par_chunks_mut(self.num_subquantizers * PQ_ASSIGN_CHUNK_ROWS)
             .enumerate()
-            .for_each(|(row_idx, code_row)| {
-                let row = &data_slice[row_idx * data.ncols()..(row_idx + 1) * data.ncols()];
-                for subspace in 0..self.num_subquantizers {
-                    let data_start = subspace * subdim;
-                    let data_stop = data_start + subdim;
-                    let subvector = &row[data_start..data_stop];
+            .for_each(|(chunk_idx, output_chunk)| {
+                let row_start = chunk_idx * PQ_ASSIGN_CHUNK_ROWS;
+                for lane in 0..output_chunk.len() / self.num_subquantizers {
+                    let row_idx = row_start + lane;
+                    let row = &data_slice[row_idx * data.ncols()..(row_idx + 1) * data.ncols()];
+                    let code_offset = lane * self.num_subquantizers;
+                    let code_row =
+                        &mut output_chunk[code_offset..code_offset + self.num_subquantizers];
+                    for subspace in 0..self.num_subquantizers {
+                        let data_start = subspace * subdim;
+                        let data_stop = data_start + subdim;
+                        let subvector = &row[data_start..data_stop];
 
-                    let mut best_code = 0usize;
-                    let mut best_distance = f32::INFINITY;
-                    for code in 0..self.codebook_size {
-                        let code_offset = (subspace * self.codebook_size + code) * subdim;
-                        let centroid = &codewords_slice[code_offset..code_offset + subdim];
-                        let distance = kernel.distance(subvector, centroid);
-                        if distance < best_distance {
-                            best_distance = distance;
-                            best_code = code;
+                        let mut best_code = 0usize;
+                        let mut best_distance = f32::INFINITY;
+                        for code in 0..self.codebook_size {
+                            let code_offset = (subspace * self.codebook_size + code) * subdim;
+                            let centroid = &codewords_slice[code_offset..code_offset + subdim];
+                            let distance = kernel.distance(subvector, centroid);
+                            if distance < best_distance {
+                                best_distance = distance;
+                                best_code = code;
+                            }
                         }
+                        code_row[subspace] = best_code as u8;
                     }
-                    code_row[subspace] = best_code as u8;
                 }
             });
 
@@ -490,18 +497,27 @@ impl ProductQuantizer {
             .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
 
         let mut output = vec![0f32; codes.nrows() * self.num_subquantizers * subdim];
+        let row_width = self.num_subquantizers * subdim;
         output
-            .par_chunks_mut(self.num_subquantizers * subdim)
+            .par_chunks_mut(row_width * PQ_ASSIGN_CHUNK_ROWS)
             .enumerate()
-            .for_each(|(row_idx, decoded_row)| {
-                let code_row = &codes_slice
-                    [row_idx * self.num_subquantizers..(row_idx + 1) * self.num_subquantizers];
-                for subspace in 0..self.num_subquantizers {
-                    let code = code_row[subspace] as usize;
-                    let source_offset = (subspace * self.codebook_size + code) * subdim;
-                    let target_offset = subspace * subdim;
-                    decoded_row[target_offset..target_offset + subdim]
-                        .copy_from_slice(&codewords_slice[source_offset..source_offset + subdim]);
+            .for_each(|(chunk_idx, decoded_chunk)| {
+                let row_start = chunk_idx * PQ_ASSIGN_CHUNK_ROWS;
+                for lane in 0..decoded_chunk.len() / row_width {
+                    let row_idx = row_start + lane;
+                    let decoded_offset = lane * row_width;
+                    let decoded_row =
+                        &mut decoded_chunk[decoded_offset..decoded_offset + row_width];
+                    let code_row = &codes_slice
+                        [row_idx * self.num_subquantizers..(row_idx + 1) * self.num_subquantizers];
+                    for subspace in 0..self.num_subquantizers {
+                        let code = code_row[subspace] as usize;
+                        let source_offset = (subspace * self.codebook_size + code) * subdim;
+                        let target_offset = subspace * subdim;
+                        decoded_row[target_offset..target_offset + subdim].copy_from_slice(
+                            &codewords_slice[source_offset..source_offset + subdim],
+                        );
+                    }
                 }
             });
 
