@@ -19,6 +19,8 @@ use crate::simd::{DistanceKernel, scaled_add_assign, select_lookup_min};
 const EARLY_STOPPING_MIN_ITERATIONS: usize = 3;
 const EARLY_STOPPING_PATIENCE: usize = 2;
 const EARLY_STOPPING_RELATIVE_TOLERANCE: f64 = 1.0e-4;
+const DENSE_CENTER_PAR_MIN_ROWS: usize = 1024;
+const DENSE_CENTER_PAR_CHUNK_ROWS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitMethod {
@@ -829,13 +831,8 @@ impl PqKMeans {
             .ok_or_else(|| invalid_argument("code matrix must be C-contiguous"))?;
         let update_start = profile.enabled.then(Instant::now);
         let mut centers = previous_centers.to_owned();
-        let mut cluster_sizes = vec![0usize; self.k];
         let count_start = profile.enabled.then(Instant::now);
-        let mut cluster_rows = vec![Vec::<usize>::new(); self.k];
-        for (row_idx, &label) in labels.iter().enumerate() {
-            cluster_sizes[label] += 1;
-            cluster_rows[label].push(row_idx);
-        }
+        let (cluster_sizes, cluster_rows) = bucket_rows_by_label(labels, self.k);
         if let Some(start) = count_start {
             FitProfile::add_duration(&mut profile.update_counts_seconds, start);
         }
@@ -1275,54 +1272,26 @@ impl PqKMeans {
             .codewords
             .as_slice()
             .ok_or_else(|| invalid_argument("codewords are not contiguous"))?;
-        let (mut sums, counts) = labels
-            .par_iter()
-            .enumerate()
-            .fold(
-                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
-                |(mut partial_sums, mut partial_counts), (row_idx, &cluster)| {
-                    partial_counts[cluster] += 1;
-                    let code_row = row_slice(codes, row_idx, self.num_subquantizers);
-                    let target_base = cluster * self.dim;
-                    for subspace in 0..self.num_subquantizers {
-                        let code = code_row[subspace] as usize;
-                        let source_offset = (subspace * self.codebook_size + code) * self.subdim;
-                        let target_offset = target_base + subspace * self.subdim;
-                        for dim in 0..self.subdim {
-                            partial_sums[target_offset + dim] += codewords[source_offset + dim];
-                        }
-                    }
-                    (partial_sums, partial_counts)
-                },
-            )
-            .reduce(
-                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
-                |(mut left_sums, mut left_counts), (right_sums, right_counts)| {
-                    for (left, right) in left_sums.iter_mut().zip(right_sums) {
-                        *left += right;
-                    }
-                    for (left, right) in left_counts.iter_mut().zip(right_counts) {
-                        *left += right;
-                    }
-                    (left_sums, left_counts)
-                },
-            );
-
+        let (counts, cluster_rows) = bucket_rows_by_label(labels, self.k);
         let previous = previous_centers
             .as_slice()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
-        for cluster in 0..self.k {
-            let offset = cluster * self.dim;
-            if counts[cluster] == 0 {
-                sums[offset..offset + self.dim]
-                    .copy_from_slice(&previous[offset..offset + self.dim]);
-                continue;
-            }
-            let scale = 1.0 / counts[cluster] as f32;
-            for value in &mut sums[offset..offset + self.dim] {
-                *value *= scale;
-            }
-        }
+        let mut center_rows: Vec<Vec<f32>> = cluster_rows
+            .par_iter()
+            .enumerate()
+            .map(|(cluster, rows)| {
+                let offset = cluster * self.dim;
+                mean_dense_center_from_codes(
+                    codes,
+                    rows,
+                    codewords,
+                    self.num_subquantizers,
+                    self.codebook_size,
+                    self.subdim,
+                    &previous[offset..offset + self.dim],
+                )
+            })
+            .collect();
 
         let empty_clusters: Vec<usize> = counts
             .iter()
@@ -1332,10 +1301,9 @@ impl PqKMeans {
         let farthest_points = select_farthest_rows(distances, empty_clusters.len());
         for (cluster, row_idx) in empty_clusters.into_iter().zip(farthest_points.into_iter()) {
             let code_row = row_slice(codes, row_idx.min(rows - 1), self.num_subquantizers);
-            let offset = cluster * self.dim;
             decode_code_to_pq_slice(
                 code_row,
-                &mut sums[offset..offset + self.dim],
+                &mut center_rows[cluster],
                 codewords,
                 self.num_subquantizers,
                 self.codebook_size,
@@ -1343,6 +1311,10 @@ impl PqKMeans {
             );
         }
 
+        let mut sums = Vec::with_capacity(self.k * self.dim);
+        for center in center_rows {
+            sums.extend(center);
+        }
         Ok(Array2::from_shape_vec((self.k, self.dim), sums)?)
     }
 
@@ -1356,49 +1328,23 @@ impl PqKMeans {
         let vector_slice = vectors
             .as_slice()
             .ok_or_else(|| invalid_argument("input vectors must be C-contiguous"))?;
-        let (mut sums, counts) = labels
-            .par_iter()
-            .enumerate()
-            .fold(
-                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
-                |(mut partial_sums, mut partial_counts), (row_idx, &cluster)| {
-                    partial_counts[cluster] += 1;
-                    let row = &vector_slice[row_idx * self.dim..(row_idx + 1) * self.dim];
-                    let target = &mut partial_sums[cluster * self.dim..(cluster + 1) * self.dim];
-                    for (dst, src) in target.iter_mut().zip(row.iter()) {
-                        *dst += *src;
-                    }
-                    (partial_sums, partial_counts)
-                },
-            )
-            .reduce(
-                || (vec![0f32; self.k * self.dim], vec![0usize; self.k]),
-                |(mut left_sums, mut left_counts), (right_sums, right_counts)| {
-                    for (left, right) in left_sums.iter_mut().zip(right_sums) {
-                        *left += right;
-                    }
-                    for (left, right) in left_counts.iter_mut().zip(right_counts) {
-                        *left += right;
-                    }
-                    (left_sums, left_counts)
-                },
-            );
-
+        let (counts, cluster_rows) = bucket_rows_by_label(labels, self.k);
         let previous = previous_centers
             .as_slice()
             .ok_or_else(|| invalid_argument("dense centers must be C-contiguous"))?;
-        for cluster in 0..self.k {
-            let offset = cluster * self.dim;
-            if counts[cluster] == 0 {
-                sums[offset..offset + self.dim]
-                    .copy_from_slice(&previous[offset..offset + self.dim]);
-                continue;
-            }
-            let scale = 1.0 / counts[cluster] as f32;
-            for value in &mut sums[offset..offset + self.dim] {
-                *value *= scale;
-            }
-        }
+        let mut center_rows: Vec<Vec<f32>> = cluster_rows
+            .par_iter()
+            .enumerate()
+            .map(|(cluster, rows)| {
+                let offset = cluster * self.dim;
+                mean_dense_center_from_vectors(
+                    vector_slice,
+                    rows,
+                    self.dim,
+                    &previous[offset..offset + self.dim],
+                )
+            })
+            .collect();
 
         let empty_clusters: Vec<usize> = counts
             .iter()
@@ -1408,11 +1354,14 @@ impl PqKMeans {
         let farthest_points = select_farthest_rows(distances, empty_clusters.len());
         for (cluster, row_idx) in empty_clusters.into_iter().zip(farthest_points.into_iter()) {
             let source_offset = row_idx * self.dim;
-            let target_offset = cluster * self.dim;
-            sums[target_offset..target_offset + self.dim]
+            center_rows[cluster]
                 .copy_from_slice(&vector_slice[source_offset..source_offset + self.dim]);
         }
 
+        let mut sums = Vec::with_capacity(self.k * self.dim);
+        for center in center_rows {
+            sums.extend(center);
+        }
         Ok(Array2::from_shape_vec((self.k, self.dim), sums)?)
     }
 }
@@ -1473,6 +1422,146 @@ pub(crate) fn distance_index(
     codebook_size: usize,
 ) -> usize {
     (subspace * codebook_size + left) * codebook_size + right
+}
+
+fn bucket_rows_by_label(labels: &[usize], k: usize) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let mut cluster_sizes = vec![0usize; k];
+    for &label in labels {
+        cluster_sizes[label] += 1;
+    }
+
+    let mut cluster_rows: Vec<Vec<usize>> = cluster_sizes
+        .iter()
+        .map(|&size| Vec::with_capacity(size))
+        .collect();
+    for (row_idx, &label) in labels.iter().enumerate() {
+        cluster_rows[label].push(row_idx);
+    }
+    (cluster_sizes, cluster_rows)
+}
+
+fn mean_dense_center_from_vectors(
+    vectors: &[f32],
+    rows: &[usize],
+    dim: usize,
+    previous_center: &[f32],
+) -> Vec<f32> {
+    if rows.is_empty() {
+        return previous_center.to_vec();
+    }
+
+    let mut center = if rows.len() >= DENSE_CENTER_PAR_MIN_ROWS {
+        rows.par_chunks(DENSE_CENTER_PAR_CHUNK_ROWS)
+            .map(|chunk| {
+                let mut partial = vec![0f32; dim];
+                for &row_idx in chunk {
+                    let row = &vectors[row_idx * dim..(row_idx + 1) * dim];
+                    scaled_add_assign(&mut partial, row, 1.0);
+                }
+                partial
+            })
+            .reduce(
+                || vec![0f32; dim],
+                |mut left, right| {
+                    scaled_add_assign(&mut left, &right, 1.0);
+                    left
+                },
+            )
+    } else {
+        let mut center = vec![0f32; dim];
+        for &row_idx in rows {
+            let row = &vectors[row_idx * dim..(row_idx + 1) * dim];
+            scaled_add_assign(&mut center, row, 1.0);
+        }
+        center
+    };
+
+    let scale = 1.0 / rows.len() as f32;
+    for value in &mut center {
+        *value *= scale;
+    }
+    center
+}
+
+fn mean_dense_center_from_codes(
+    codes: &[u8],
+    rows: &[usize],
+    codewords: &[f32],
+    num_subquantizers: usize,
+    codebook_size: usize,
+    subdim: usize,
+    previous_center: &[f32],
+) -> Vec<f32> {
+    let dim = num_subquantizers * subdim;
+    if rows.is_empty() {
+        return previous_center.to_vec();
+    }
+
+    let mut center = if rows.len() >= DENSE_CENTER_PAR_MIN_ROWS {
+        rows.par_chunks(DENSE_CENTER_PAR_CHUNK_ROWS)
+            .map(|chunk| {
+                let mut partial = vec![0f32; dim];
+                accumulate_code_rows_into_center(
+                    codes,
+                    chunk,
+                    codewords,
+                    num_subquantizers,
+                    codebook_size,
+                    subdim,
+                    &mut partial,
+                );
+                partial
+            })
+            .reduce(
+                || vec![0f32; dim],
+                |mut left, right| {
+                    scaled_add_assign(&mut left, &right, 1.0);
+                    left
+                },
+            )
+    } else {
+        let mut center = vec![0f32; dim];
+        accumulate_code_rows_into_center(
+            codes,
+            rows,
+            codewords,
+            num_subquantizers,
+            codebook_size,
+            subdim,
+            &mut center,
+        );
+        center
+    };
+
+    let scale = 1.0 / rows.len() as f32;
+    for value in &mut center {
+        *value *= scale;
+    }
+    center
+}
+
+fn accumulate_code_rows_into_center(
+    codes: &[u8],
+    rows: &[usize],
+    codewords: &[f32],
+    num_subquantizers: usize,
+    codebook_size: usize,
+    subdim: usize,
+    center: &mut [f32],
+) {
+    for &row_idx in rows {
+        let code_row = row_slice(codes, row_idx, num_subquantizers);
+        for subspace in 0..num_subquantizers {
+            let code = code_row[subspace] as usize;
+            let source_offset = (subspace * codebook_size + code) * subdim;
+            let target_offset = subspace * subdim;
+            scaled_add_assign(
+                &mut center[target_offset..target_offset + subdim],
+                &codewords[source_offset..source_offset + subdim],
+                1.0,
+            );
+        }
+    }
 }
 
 fn row_slice<'a>(codes: &'a [u8], row_idx: usize, width: usize) -> &'a [u8] {
@@ -1700,6 +1789,33 @@ fn push_top_candidate(
     }
 }
 
+fn push_top_candidate_slot(
+    candidates: &mut [ClusterCandidate],
+    len: &mut usize,
+    candidate: ClusterCandidate,
+) {
+    if *len < candidates.len() {
+        candidates[*len] = candidate;
+        *len += 1;
+        return;
+    }
+
+    let mut worst_idx = 0usize;
+    for idx in 1..*len {
+        let current = candidates[idx];
+        let worst = candidates[worst_idx];
+        if current.distance > worst.distance
+            || (current.distance == worst.distance && current.cluster > worst.cluster)
+        {
+            worst_idx = idx;
+        }
+    }
+
+    if candidate_is_better(candidate, candidates[worst_idx]) {
+        candidates[worst_idx] = candidate;
+    }
+}
+
 fn sort_candidates(candidates: &mut [ClusterCandidate]) {
     candidates.sort_unstable_by(|left, right| {
         left.distance
@@ -1808,21 +1924,23 @@ fn assign_hybrid_with_lookup(
         .zip(distances.par_iter_mut())
         .zip(codes.par_chunks(num_subquantizers).take(rows))
         .zip(vectors.par_chunks(dim).take(rows))
-        .for_each(|(((label, distance), code_row), vector_row)| {
-            let mut candidates = Vec::with_capacity(top_l);
-            top_l_lookup_candidates(
-                code_row,
-                lookup_tables,
-                codebook_size,
-                k,
-                top_l,
-                &mut candidates,
-            );
-            let (best_label, best_distance) =
-                best_exact_candidate(vector_row, centers_raw, dim, &candidates, kernel);
-            *label = best_label;
-            *distance = best_distance;
-        });
+        .for_each_init(
+            || Vec::with_capacity(top_l),
+            |candidates, (((label, distance), code_row), vector_row)| {
+                top_l_lookup_candidates(
+                    code_row,
+                    lookup_tables,
+                    codebook_size,
+                    k,
+                    top_l,
+                    candidates,
+                );
+                let (best_label, best_distance) =
+                    best_exact_candidate(vector_row, centers_raw, dim, candidates, kernel);
+                *label = best_label;
+                *distance = best_distance;
+            },
+        );
     (labels, distances)
 }
 
@@ -1845,22 +1963,24 @@ fn assign_hybrid_pq4_with_lookup(
         .zip(distances.par_iter_mut())
         .zip(vectors.par_chunks(dim).take(rows))
         .enumerate()
-        .for_each(|(row_idx, ((label, distance), vector_row))| {
-            let mut candidates = Vec::with_capacity(top_l);
-            top_l_pq4_lookup_candidates(
-                packed,
-                row_idx,
-                lookup_tables,
-                num_subquantizers,
-                k,
-                top_l,
-                &mut candidates,
-            );
-            let (best_label, best_distance) =
-                best_exact_candidate(vector_row, centers_raw, dim, &candidates, kernel);
-            *label = best_label;
-            *distance = best_distance;
-        });
+        .for_each_init(
+            || Vec::with_capacity(top_l),
+            |candidates, (row_idx, ((label, distance), vector_row))| {
+                top_l_pq4_lookup_candidates(
+                    packed,
+                    row_idx,
+                    lookup_tables,
+                    num_subquantizers,
+                    k,
+                    top_l,
+                    candidates,
+                );
+                let (best_label, best_distance) =
+                    best_exact_candidate(vector_row, centers_raw, dim, candidates, kernel);
+                *label = best_label;
+                *distance = best_distance;
+            },
+        );
     (labels, distances)
 }
 
@@ -1883,9 +2003,14 @@ fn assign_hybrid_pq4_quantized_with_lookup(
         .zip(distances.par_chunks_mut(crate::pq4::PQ4_BLOCK_ROWS))
         .enumerate()
         .for_each(|(block, (label_block, distance_block))| {
-            let mut candidates_by_lane: Vec<Vec<ClusterCandidate>> = (0..label_block.len())
-                .map(|_| Vec::with_capacity(top_l))
-                .collect();
+            let mut candidates = vec![
+                ClusterCandidate {
+                    cluster: 0,
+                    distance: f32::INFINITY,
+                };
+                label_block.len() * top_l
+            ];
+            let mut candidate_lens = [0usize; crate::pq4::PQ4_BLOCK_ROWS];
             let mut scores = [0u16; crate::pq4::PQ4_BLOCK_ROWS];
 
             for cluster in 0..k {
@@ -1893,9 +2018,11 @@ fn assign_hybrid_pq4_quantized_with_lookup(
                     scan_cluster(packed, quantized, block, cluster, &mut scores);
                 }
                 for lane in 0..label_block.len() {
-                    push_top_candidate(
-                        &mut candidates_by_lane[lane],
-                        top_l,
+                    let start = lane * top_l;
+                    let stop = start + top_l;
+                    push_top_candidate_slot(
+                        &mut candidates[start..stop],
+                        &mut candidate_lens[lane],
                         ClusterCandidate {
                             cluster,
                             distance: scores[lane] as f32,
@@ -1905,14 +2032,16 @@ fn assign_hybrid_pq4_quantized_with_lookup(
             }
 
             for lane in 0..label_block.len() {
-                sort_candidates(&mut candidates_by_lane[lane]);
+                let start = lane * top_l;
+                let stop = start + candidate_lens[lane];
+                sort_candidates(&mut candidates[start..stop]);
                 let row = block * crate::pq4::PQ4_BLOCK_ROWS + lane;
                 let vector_row = &vectors[row * dim..(row + 1) * dim];
                 let (best_label, best_distance) = best_exact_candidate(
                     vector_row,
                     centers_raw,
                     dim,
-                    &candidates_by_lane[lane],
+                    &candidates[start..stop],
                     kernel,
                 );
                 label_block[lane] = best_label;
@@ -1944,25 +2073,27 @@ fn assign_hybrid_direct_adc(
         .zip(distances.par_iter_mut())
         .zip(codes.par_chunks(num_subquantizers).take(rows))
         .zip(vectors.par_chunks(dim).take(rows))
-        .for_each(|(((label, distance), code_row), vector_row)| {
-            let mut candidates = Vec::with_capacity(top_l);
-            top_l_adc_candidates_direct(
-                code_row,
-                centers_pq,
-                codewords,
-                num_subquantizers,
-                codebook_size,
-                subdim,
-                dim,
-                k,
-                top_l,
-                &mut candidates,
-            );
-            let (best_label, best_distance) =
-                best_exact_candidate(vector_row, centers_raw, dim, &candidates, kernel);
-            *label = best_label;
-            *distance = best_distance;
-        });
+        .for_each_init(
+            || Vec::with_capacity(top_l),
+            |candidates, (((label, distance), code_row), vector_row)| {
+                top_l_adc_candidates_direct(
+                    code_row,
+                    centers_pq,
+                    codewords,
+                    num_subquantizers,
+                    codebook_size,
+                    subdim,
+                    dim,
+                    k,
+                    top_l,
+                    candidates,
+                );
+                let (best_label, best_distance) =
+                    best_exact_candidate(vector_row, centers_raw, dim, candidates, kernel);
+                *label = best_label;
+                *distance = best_distance;
+            },
+        );
     (labels, distances)
 }
 

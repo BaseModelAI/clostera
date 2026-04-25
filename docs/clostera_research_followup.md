@@ -43,6 +43,8 @@ This note records the second-pass review of `IMPROVEMENTS_*.md` and the web rese
 - Routed hybrid exact-refine top-`L` shortlist generation through the same packed PQ4 layout when available.
 - Added an experimental `CLOSTERA_PQ4_FASTSCAN=1` lane with globally quantized `u8` PQ4 lookup tables and shuffle-based AVX2, AVX-512BW, and NEON scan kernels; the selected cluster still reports exact `f32` lookup distance for metrics.
 - Added Clostera-only benchmark variants for `fastest+pq4`, `quality+adc+pq4`, and `quality+hybrid-L4+pq4`, including actual `M`, `Ks`, bit width, and packed-assignment metadata in each result row.
+- Reworked dense centroid updates to bucket rows by cluster and compute cluster-local accumulators, avoiding repeated per-task `K * D` accumulator allocation/reduction and reducing cache-line churn in ADC/hybrid M-steps.
+- Reused hybrid top-`L` candidate buffers per Rayon worker/block instead of allocating a fresh vector for every row.
 
 ## Frontier Lanes
 
