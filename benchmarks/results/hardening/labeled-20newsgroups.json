@@ -1,0 +1,3412 @@
+{
+  "hardware": {
+    "cpu_model": "AMD EPYC 9575F 64-Core Processor",
+    "physical_cores": 128,
+    "logical_cores": 256,
+    "ram_gb": 2267,
+    "ram_speed": "5600 MT/s",
+    "storage": "/dev/sda         28T   18T  9.0T  67% /data",
+    "os": "Linux 6.8.0-106-generic",
+    "blas_backend": "OpenBLAS",
+    "threads": {
+      "blas": 128,
+      "omp": 128,
+      "rayon": 128
+    },
+    "cpu_governor": "performance",
+    "turbo_boost": "enabled",
+    "date_utc": "2026-04-25T10:00:13Z"
+  },
+  "versions": {
+    "python": "3.12.3",
+    "numpy": "2.4.4",
+    "pyarrow": "24.0.0",
+    "psutil": "7.2.2",
+    "scikit_learn": "1.8.0",
+    "sentence_transformers": "5.4.1",
+    "datasets": "4.8.4",
+    "open_clip_torch": "3.3.0",
+    "clostera": "1.0.4",
+    "pqkmeans": "1.0.6",
+    "faiss_cpu": "1.13.2",
+    "faiss_compile_options": "OPTIMIZE AVX512 "
+  },
+  "thread_budget": 128,
+  "seed": 7,
+  "warmup_runs": 1,
+  "timed_runs": 3,
+  "datasets": [
+    {
+      "dataset": "20newsgroups",
+      "dataset_dir": "/home/jack.dabrowski/data/clostera/datasets/labeled/20newsgroups",
+      "manifest": {
+        "dataset": "20newsgroups",
+        "source": "sklearn.datasets.fetch_20newsgroups",
+        "rows": 18846,
+        "dim": 384,
+        "class_count": 20,
+        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
+        "embedding_backend": "sentence-transformers",
+        "normalized_l2": true,
+        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "raw_fingerprint": "1af1f32d006af7b26ddcca31ac65dba1d24d9e8abc5555255236dd428523250a",
+        "class_names": [
+          "alt.atheism",
+          "comp.graphics",
+          "comp.os.ms-windows.misc",
+          "comp.sys.ibm.pc.hardware",
+          "comp.sys.mac.hardware",
+          "comp.windows.x",
+          "misc.forsale",
+          "rec.autos",
+          "rec.motorcycles",
+          "rec.sport.baseball",
+          "rec.sport.hockey",
+          "sci.crypt",
+          "sci.electronics",
+          "sci.med",
+          "sci.space",
+          "soc.religion.christian",
+          "talk.politics.guns",
+          "talk.politics.mideast",
+          "talk.politics.misc",
+          "talk.religion.misc"
+        ]
+      },
+      "num_subquantizers": 24,
+      "codebook_size": 256,
+      "pq_iterations": 8,
+      "cluster_iterations": 20,
+      "opq_iterations": 3,
+      "k_grid": [
+        10,
+        20,
+        40,
+        80
+      ],
+      "benchmarks": {
+        "faiss-kmeans": {
+          "10": {
+            "raw_runs": [
+              {
+                "method": "faiss-kmeans",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.27308339066803455,
+                "end_to_end_seconds": 0.27308339066803455,
+                "peak_rss_bytes": 427540480,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 15135.1875,
+                "adjusted_rand_index": 0.34043530801011784,
+                "normalized_mutual_info": 0.5377888970075797,
+                "v_measure": 0.5377888970075797,
+                "homogeneity": 0.47366391263291824,
+                "completeness": 0.6219950670147705,
+                "purity": 0.40974212034383956
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.20622745621949434,
+                "end_to_end_seconds": 0.20622745621949434,
+                "peak_rss_bytes": 428691456,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 15135.1875,
+                "adjusted_rand_index": 0.34043530801011784,
+                "normalized_mutual_info": 0.5377888970075797,
+                "v_measure": 0.5377888970075797,
+                "homogeneity": 0.47366391263291824,
+                "completeness": 0.6219950670147705,
+                "purity": 0.40974212034383956
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.1775380652397871,
+                "end_to_end_seconds": 0.1775380652397871,
+                "peak_rss_bytes": 428711936,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 15135.1875,
+                "adjusted_rand_index": 0.34043530801011784,
+                "normalized_mutual_info": 0.5377888970075797,
+                "v_measure": 0.5377888970075797,
+                "homogeneity": 0.47366391263291824,
+                "completeness": 0.6219950670147705,
+                "purity": 0.40974212034383956
+              }
+            ],
+            "method": "faiss-kmeans",
+            "k": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "encode_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "cluster_seconds": {
+              "median": 0.20622745621949434,
+              "min": 0.1775380652397871,
+              "max": 0.27308339066803455,
+              "std": 0.049026704180755276
+            },
+            "end_to_end_seconds": {
+              "median": 0.20622745621949434,
+              "min": 0.1775380652397871,
+              "max": 0.27308339066803455,
+              "std": 0.049026704180755276
+            },
+            "peak_rss_bytes": {
+              "median": 428691456.0,
+              "min": 427540480.0,
+              "max": 428711936.0,
+              "std": 670506.5675681335
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 15135.1875,
+              "min": 15135.1875,
+              "max": 15135.1875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.34043530801011784,
+              "min": 0.34043530801011784,
+              "max": 0.34043530801011784,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5377888970075797,
+              "min": 0.5377888970075797,
+              "max": 0.5377888970075797,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5377888970075797,
+              "min": 0.5377888970075797,
+              "max": 0.5377888970075797,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.47366391263291824,
+              "min": 0.47366391263291824,
+              "max": 0.47366391263291824,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.6219950670147705,
+              "min": 0.6219950670147705,
+              "max": 0.6219950670147705,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.40974212034383956,
+              "min": 0.40974212034383956,
+              "max": 0.40974212034383956,
+              "std": 0.0
+            }
+          },
+          "20": {
+            "raw_runs": [
+              {
+                "method": "faiss-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.23307360615581274,
+                "end_to_end_seconds": 0.23307360615581274,
+                "peak_rss_bytes": 428453888,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14345.7021484375,
+                "adjusted_rand_index": 0.40655319956230646,
+                "normalized_mutual_info": 0.5720706420023628,
+                "v_measure": 0.5720706420023627,
+                "homogeneity": 0.5674394929054969,
+                "completeness": 0.5767780072470285,
+                "purity": 0.5675474901835933
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.3073551617562771,
+                "end_to_end_seconds": 0.3073551617562771,
+                "peak_rss_bytes": 428711936,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14345.7021484375,
+                "adjusted_rand_index": 0.40655319956230646,
+                "normalized_mutual_info": 0.5720706420023628,
+                "v_measure": 0.5720706420023627,
+                "homogeneity": 0.5674394929054969,
+                "completeness": 0.5767780072470285,
+                "purity": 0.5675474901835933
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.22623671079054475,
+                "end_to_end_seconds": 0.22623671079054475,
+                "peak_rss_bytes": 428728320,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14345.7021484375,
+                "adjusted_rand_index": 0.40655319956230646,
+                "normalized_mutual_info": 0.5720706420023628,
+                "v_measure": 0.5720706420023627,
+                "homogeneity": 0.5674394929054969,
+                "completeness": 0.5767780072470285,
+                "purity": 0.5675474901835933
+              }
+            ],
+            "method": "faiss-kmeans",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "encode_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "cluster_seconds": {
+              "median": 0.23307360615581274,
+              "min": 0.22623671079054475,
+              "max": 0.3073551617562771,
+              "std": 0.044990176201293135
+            },
+            "end_to_end_seconds": {
+              "median": 0.23307360615581274,
+              "min": 0.22623671079054475,
+              "max": 0.3073551617562771,
+              "std": 0.044990176201293135
+            },
+            "peak_rss_bytes": {
+              "median": 428711936.0,
+              "min": 428453888.0,
+              "max": 428728320.0,
+              "std": 153931.8725843785
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 14345.7021484375,
+              "min": 14345.7021484375,
+              "max": 14345.7021484375,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.40655319956230646,
+              "min": 0.40655319956230646,
+              "max": 0.40655319956230646,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5720706420023628,
+              "min": 0.5720706420023628,
+              "max": 0.5720706420023628,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5720706420023627,
+              "min": 0.5720706420023627,
+              "max": 0.5720706420023627,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5674394929054969,
+              "min": 0.5674394929054969,
+              "max": 0.5674394929054969,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5767780072470285,
+              "min": 0.5767780072470285,
+              "max": 0.5767780072470285,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5675474901835933,
+              "min": 0.5675474901835933,
+              "max": 0.5675474901835933,
+              "std": 0.0
+            }
+          },
+          "40": {
+            "raw_runs": [
+              {
+                "method": "faiss-kmeans",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.37376598082482815,
+                "end_to_end_seconds": 0.37376598082482815,
+                "peak_rss_bytes": 428519424,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 13617.3095703125,
+                "adjusted_rand_index": 0.3650629736900142,
+                "normalized_mutual_info": 0.5679898182019341,
+                "v_measure": 0.567989818201934,
+                "homogeneity": 0.6267569868035744,
+                "completeness": 0.519298385307702,
+                "purity": 0.6353072269977714
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.33898146683350205,
+                "end_to_end_seconds": 0.33898146683350205,
+                "peak_rss_bytes": 428711936,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 13617.3095703125,
+                "adjusted_rand_index": 0.3650629736900142,
+                "normalized_mutual_info": 0.5679898182019341,
+                "v_measure": 0.567989818201934,
+                "homogeneity": 0.6267569868035744,
+                "completeness": 0.519298385307702,
+                "purity": 0.6353072269977714
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.3480702359229326,
+                "end_to_end_seconds": 0.3480702359229326,
+                "peak_rss_bytes": 428728320,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 13617.3095703125,
+                "adjusted_rand_index": 0.3650629736900142,
+                "normalized_mutual_info": 0.5679898182019341,
+                "v_measure": 0.567989818201934,
+                "homogeneity": 0.6267569868035744,
+                "completeness": 0.519298385307702,
+                "purity": 0.6353072269977714
+              }
+            ],
+            "method": "faiss-kmeans",
+            "k": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "encode_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "cluster_seconds": {
+              "median": 0.3480702359229326,
+              "min": 0.33898146683350205,
+              "max": 0.37376598082482815,
+              "std": 0.018040876933771998
+            },
+            "end_to_end_seconds": {
+              "median": 0.3480702359229326,
+              "min": 0.33898146683350205,
+              "max": 0.37376598082482815,
+              "std": 0.018040876933771998
+            },
+            "peak_rss_bytes": {
+              "median": 428711936.0,
+              "min": 428519424.0,
+              "max": 428728320.0,
+              "std": 116165.71813290413
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 13617.3095703125,
+              "min": 13617.3095703125,
+              "max": 13617.3095703125,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.3650629736900142,
+              "min": 0.3650629736900142,
+              "max": 0.3650629736900142,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5679898182019341,
+              "min": 0.5679898182019341,
+              "max": 0.5679898182019341,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.567989818201934,
+              "min": 0.567989818201934,
+              "max": 0.567989818201934,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.6267569868035744,
+              "min": 0.6267569868035744,
+              "max": 0.6267569868035744,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.519298385307702,
+              "min": 0.519298385307702,
+              "max": 0.519298385307702,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.6353072269977714,
+              "min": 0.6353072269977714,
+              "max": 0.6353072269977714,
+              "std": 0.0
+            }
+          },
+          "80": {
+            "raw_runs": [
+              {
+                "method": "faiss-kmeans",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.7027397160418332,
+                "end_to_end_seconds": 0.7027397160418332,
+                "peak_rss_bytes": 429449216,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 12902.076171875,
+                "adjusted_rand_index": 0.22769852571840635,
+                "normalized_mutual_info": 0.5400229770541626,
+                "v_measure": 0.5400229770541626,
+                "homogeneity": 0.6583424022973421,
+                "completeness": 0.4577539559726218,
+                "purity": 0.6534543139127666
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.5238692299462855,
+                "end_to_end_seconds": 0.5238692299462855,
+                "peak_rss_bytes": 429543424,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 12902.076171875,
+                "adjusted_rand_index": 0.22769852571840635,
+                "normalized_mutual_info": 0.5400229770541626,
+                "v_measure": 0.5400229770541626,
+                "homogeneity": 0.6583424022973421,
+                "completeness": 0.4577539559726218,
+                "purity": 0.6534543139127666
+              },
+              {
+                "method": "faiss-kmeans",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.5701720402576029,
+                "end_to_end_seconds": 0.5701720402576029,
+                "peak_rss_bytes": 429559808,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 12902.076171875,
+                "adjusted_rand_index": 0.22769852571840635,
+                "normalized_mutual_info": 0.5400229770541626,
+                "v_measure": 0.5400229770541626,
+                "homogeneity": 0.6583424022973421,
+                "completeness": 0.4577539559726218,
+                "purity": 0.6534543139127666
+              }
+            ],
+            "method": "faiss-kmeans",
+            "k": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "encode_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "cluster_seconds": {
+              "median": 0.5701720402576029,
+              "min": 0.5238692299462855,
+              "max": 0.7027397160418332,
+              "std": 0.09283748318218611
+            },
+            "end_to_end_seconds": {
+              "median": 0.5701720402576029,
+              "min": 0.5238692299462855,
+              "max": 0.7027397160418332,
+              "std": 0.09283748318218611
+            },
+            "peak_rss_bytes": {
+              "median": 429543424.0,
+              "min": 429449216.0,
+              "max": 429559808.0,
+              "std": 59685.527536692956
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 12902.076171875,
+              "min": 12902.076171875,
+              "max": 12902.076171875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.22769852571840635,
+              "min": 0.22769852571840635,
+              "max": 0.22769852571840635,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5400229770541626,
+              "min": 0.5400229770541626,
+              "max": 0.5400229770541626,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5400229770541626,
+              "min": 0.5400229770541626,
+              "max": 0.5400229770541626,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.6583424022973421,
+              "min": 0.6583424022973421,
+              "max": 0.6583424022973421,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.4577539559726218,
+              "min": 0.4577539559726218,
+              "max": 0.4577539559726218,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.6534543139127666,
+              "min": 0.6534543139127666,
+              "max": 0.6534543139127666,
+              "std": 0.0
+            }
+          }
+        },
+        "faiss-pq": {
+          "10": {
+            "raw_runs": [
+              {
+                "method": "faiss-pq",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.0769663481041789,
+                "encode_seconds": 0.18186411214992404,
+                "cluster_seconds": 0.05073064798489213,
+                "end_to_end_seconds": 0.3095611082389951,
+                "peak_rss_bytes": 891965440,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 15246.265625,
+                "adjusted_rand_index": 0.3526410405748556,
+                "normalized_mutual_info": 0.5484969763518162,
+                "v_measure": 0.5484969763518162,
+                "homogeneity": 0.48151541034533424,
+                "completeness": 0.6371246889682878,
+                "purity": 0.4309667834023135
+              },
+              {
+                "method": "faiss-pq",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.21089084213599563,
+                "encode_seconds": 0.1979231615550816,
+                "cluster_seconds": 0.15675795497372746,
+                "end_to_end_seconds": 0.5655719586648047,
+                "peak_rss_bytes": 891998208,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 15246.265625,
+                "adjusted_rand_index": 0.3526410405748556,
+                "normalized_mutual_info": 0.5484969763518162,
+                "v_measure": 0.5484969763518162,
+                "homogeneity": 0.48151541034533424,
+                "completeness": 0.6371246889682878,
+                "purity": 0.4309667834023135
+              },
+              {
+                "method": "faiss-pq",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.3098048879764974,
+                "encode_seconds": 0.196274746209383,
+                "cluster_seconds": 0.051348577719181776,
+                "end_to_end_seconds": 0.5574282119050622,
+                "peak_rss_bytes": 892014592,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 15246.265625,
+                "adjusted_rand_index": 0.3526410405748556,
+                "normalized_mutual_info": 0.5484969763518162,
+                "v_measure": 0.5484969763518162,
+                "homogeneity": 0.48151541034533424,
+                "completeness": 0.6371246889682878,
+                "purity": 0.4309667834023135
+              }
+            ],
+            "method": "faiss-pq",
+            "k": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.21089084213599563,
+              "min": 0.0769663481041789,
+              "max": 0.3098048879764974,
+              "std": 0.11685713800483638
+            },
+            "encode_seconds": {
+              "median": 0.196274746209383,
+              "min": 0.18186411214992404,
+              "max": 0.1979231615550816,
+              "std": 0.008834371463634383
+            },
+            "cluster_seconds": {
+              "median": 0.051348577719181776,
+              "min": 0.05073064798489213,
+              "max": 0.15675795497372746,
+              "std": 0.061037295262339926
+            },
+            "end_to_end_seconds": {
+              "median": 0.5574282119050622,
+              "min": 0.3095611082389951,
+              "max": 0.5655719586648047,
+              "std": 0.1455140183549555
+            },
+            "peak_rss_bytes": {
+              "median": 891998208.0,
+              "min": 891965440.0,
+              "max": 892014592.0,
+              "std": 25026.973395385496
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011284822830930352,
+              "min": 0.0011284822830930352,
+              "max": 0.0011284822830930352,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 15246.265625,
+              "min": 15246.265625,
+              "max": 15246.265625,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.3526410405748556,
+              "min": 0.3526410405748556,
+              "max": 0.3526410405748556,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5484969763518162,
+              "min": 0.5484969763518162,
+              "max": 0.5484969763518162,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5484969763518162,
+              "min": 0.5484969763518162,
+              "max": 0.5484969763518162,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.48151541034533424,
+              "min": 0.48151541034533424,
+              "max": 0.48151541034533424,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.6371246889682878,
+              "min": 0.6371246889682878,
+              "max": 0.6371246889682878,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.4309667834023135,
+              "min": 0.4309667834023135,
+              "max": 0.4309667834023135,
+              "std": 0.0
+            }
+          },
+          "20": {
+            "raw_runs": [
+              {
+                "method": "faiss-pq",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0769663481041789,
+                "encode_seconds": 0.18186411214992404,
+                "cluster_seconds": 0.08694391464814544,
+                "end_to_end_seconds": 0.3457743749022484,
+                "peak_rss_bytes": 891965440,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 14618.5419921875,
+                "adjusted_rand_index": 0.4057357573403526,
+                "normalized_mutual_info": 0.5640955896662544,
+                "v_measure": 0.5640955896662544,
+                "homogeneity": 0.5563508560549987,
+                "completeness": 0.5720589898080334,
+                "purity": 0.5503555131062294
+              },
+              {
+                "method": "faiss-pq",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.21089084213599563,
+                "encode_seconds": 0.1979231615550816,
+                "cluster_seconds": 0.08750760508701205,
+                "end_to_end_seconds": 0.4963216087780893,
+                "peak_rss_bytes": 891998208,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 14618.5419921875,
+                "adjusted_rand_index": 0.4057357573403526,
+                "normalized_mutual_info": 0.5640955896662544,
+                "v_measure": 0.5640955896662544,
+                "homogeneity": 0.5563508560549987,
+                "completeness": 0.5720589898080334,
+                "purity": 0.5503555131062294
+              },
+              {
+                "method": "faiss-pq",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.3098048879764974,
+                "encode_seconds": 0.196274746209383,
+                "cluster_seconds": 0.08908660896122456,
+                "end_to_end_seconds": 0.595166243147105,
+                "peak_rss_bytes": 892014592,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 14618.5419921875,
+                "adjusted_rand_index": 0.4057357573403526,
+                "normalized_mutual_info": 0.5640955896662544,
+                "v_measure": 0.5640955896662544,
+                "homogeneity": 0.5563508560549987,
+                "completeness": 0.5720589898080334,
+                "purity": 0.5503555131062294
+              }
+            ],
+            "method": "faiss-pq",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.21089084213599563,
+              "min": 0.0769663481041789,
+              "max": 0.3098048879764974,
+              "std": 0.11685713800483638
+            },
+            "encode_seconds": {
+              "median": 0.196274746209383,
+              "min": 0.18186411214992404,
+              "max": 0.1979231615550816,
+              "std": 0.008834371463634383
+            },
+            "cluster_seconds": {
+              "median": 0.08750760508701205,
+              "min": 0.08694391464814544,
+              "max": 0.08908660896122456,
+              "std": 0.0011107159151458224
+            },
+            "end_to_end_seconds": {
+              "median": 0.4963216087780893,
+              "min": 0.3457743749022484,
+              "max": 0.595166243147105,
+              "std": 0.12558598337252944
+            },
+            "peak_rss_bytes": {
+              "median": 891998208.0,
+              "min": 891965440.0,
+              "max": 892014592.0,
+              "std": 25026.973395385496
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011284822830930352,
+              "min": 0.0011284822830930352,
+              "max": 0.0011284822830930352,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 14618.5419921875,
+              "min": 14618.5419921875,
+              "max": 14618.5419921875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.4057357573403526,
+              "min": 0.4057357573403526,
+              "max": 0.4057357573403526,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5640955896662544,
+              "min": 0.5640955896662544,
+              "max": 0.5640955896662544,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5640955896662544,
+              "min": 0.5640955896662544,
+              "max": 0.5640955896662544,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5563508560549987,
+              "min": 0.5563508560549987,
+              "max": 0.5563508560549987,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5720589898080334,
+              "min": 0.5720589898080334,
+              "max": 0.5720589898080334,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5503555131062294,
+              "min": 0.5503555131062294,
+              "max": 0.5503555131062294,
+              "std": 0.0
+            }
+          },
+          "40": {
+            "raw_runs": [
+              {
+                "method": "faiss-pq",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.0769663481041789,
+                "encode_seconds": 0.18186411214992404,
+                "cluster_seconds": 0.2376448237337172,
+                "end_to_end_seconds": 0.49647528398782015,
+                "peak_rss_bytes": 891965440,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 14024.892578125,
+                "adjusted_rand_index": 0.3805524290181721,
+                "normalized_mutual_info": 0.572265649334096,
+                "v_measure": 0.5722656493340961,
+                "homogeneity": 0.629846843027636,
+                "completeness": 0.5243308293409578,
+                "purity": 0.6426297357529449
+              },
+              {
+                "method": "faiss-pq",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.21089084213599563,
+                "encode_seconds": 0.1979231615550816,
+                "cluster_seconds": 0.23756972281262279,
+                "end_to_end_seconds": 0.6463837265037,
+                "peak_rss_bytes": 891998208,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 14024.892578125,
+                "adjusted_rand_index": 0.3805524290181721,
+                "normalized_mutual_info": 0.572265649334096,
+                "v_measure": 0.5722656493340961,
+                "homogeneity": 0.629846843027636,
+                "completeness": 0.5243308293409578,
+                "purity": 0.6426297357529449
+              },
+              {
+                "method": "faiss-pq",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.3098048879764974,
+                "encode_seconds": 0.196274746209383,
+                "cluster_seconds": 0.23881176207214594,
+                "end_to_end_seconds": 0.7448913962580264,
+                "peak_rss_bytes": 892014592,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 14024.892578125,
+                "adjusted_rand_index": 0.3805524290181721,
+                "normalized_mutual_info": 0.572265649334096,
+                "v_measure": 0.5722656493340961,
+                "homogeneity": 0.629846843027636,
+                "completeness": 0.5243308293409578,
+                "purity": 0.6426297357529449
+              }
+            ],
+            "method": "faiss-pq",
+            "k": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.21089084213599563,
+              "min": 0.0769663481041789,
+              "max": 0.3098048879764974,
+              "std": 0.11685713800483638
+            },
+            "encode_seconds": {
+              "median": 0.196274746209383,
+              "min": 0.18186411214992404,
+              "max": 0.1979231615550816,
+              "std": 0.008834371463634383
+            },
+            "cluster_seconds": {
+              "median": 0.2376448237337172,
+              "min": 0.23756972281262279,
+              "max": 0.23881176207214594,
+              "std": 0.0006964250086741659
+            },
+            "end_to_end_seconds": {
+              "median": 0.6463837265037,
+              "min": 0.49647528398782015,
+              "max": 0.7448913962580264,
+              "std": 0.12509121137088194
+            },
+            "peak_rss_bytes": {
+              "median": 891998208.0,
+              "min": 891965440.0,
+              "max": 892014592.0,
+              "std": 25026.973395385496
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011284822830930352,
+              "min": 0.0011284822830930352,
+              "max": 0.0011284822830930352,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 14024.892578125,
+              "min": 14024.892578125,
+              "max": 14024.892578125,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.3805524290181721,
+              "min": 0.3805524290181721,
+              "max": 0.3805524290181721,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.572265649334096,
+              "min": 0.572265649334096,
+              "max": 0.572265649334096,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5722656493340961,
+              "min": 0.5722656493340961,
+              "max": 0.5722656493340961,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.629846843027636,
+              "min": 0.629846843027636,
+              "max": 0.629846843027636,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5243308293409578,
+              "min": 0.5243308293409578,
+              "max": 0.5243308293409578,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.6426297357529449,
+              "min": 0.6426297357529449,
+              "max": 0.6426297357529449,
+              "std": 0.0
+            }
+          },
+          "80": {
+            "raw_runs": [
+              {
+                "method": "faiss-pq",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.0769663481041789,
+                "encode_seconds": 0.18186411214992404,
+                "cluster_seconds": 0.5978075917810202,
+                "end_to_end_seconds": 0.8566380520351231,
+                "peak_rss_bytes": 891965440,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 13370.3134765625,
+                "adjusted_rand_index": 0.24433049753572939,
+                "normalized_mutual_info": 0.543508149880528,
+                "v_measure": 0.5435081498805279,
+                "homogeneity": 0.660858905741639,
+                "completeness": 0.46154939846411075,
+                "purity": 0.6547808553539213
+              },
+              {
+                "method": "faiss-pq",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.21089084213599563,
+                "encode_seconds": 0.1979231615550816,
+                "cluster_seconds": 0.8323757671751082,
+                "end_to_end_seconds": 1.2411897708661854,
+                "peak_rss_bytes": 891998208,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 13370.3134765625,
+                "adjusted_rand_index": 0.24433049753572939,
+                "normalized_mutual_info": 0.543508149880528,
+                "v_measure": 0.5435081498805279,
+                "homogeneity": 0.660858905741639,
+                "completeness": 0.46154939846411075,
+                "purity": 0.6547808553539213
+              },
+              {
+                "method": "faiss-pq",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.3098048879764974,
+                "encode_seconds": 0.196274746209383,
+                "cluster_seconds": 0.6625692043453455,
+                "end_to_end_seconds": 1.168648838531226,
+                "peak_rss_bytes": 892014592,
+                "reconstruction_mse_sample": 0.0011284822830930352,
+                "inertia_sample": 13370.3134765625,
+                "adjusted_rand_index": 0.24433049753572939,
+                "normalized_mutual_info": 0.543508149880528,
+                "v_measure": 0.5435081498805279,
+                "homogeneity": 0.660858905741639,
+                "completeness": 0.46154939846411075,
+                "purity": 0.6547808553539213
+              }
+            ],
+            "method": "faiss-pq",
+            "k": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.21089084213599563,
+              "min": 0.0769663481041789,
+              "max": 0.3098048879764974,
+              "std": 0.11685713800483638
+            },
+            "encode_seconds": {
+              "median": 0.196274746209383,
+              "min": 0.18186411214992404,
+              "max": 0.1979231615550816,
+              "std": 0.008834371463634383
+            },
+            "cluster_seconds": {
+              "median": 0.6625692043453455,
+              "min": 0.5978075917810202,
+              "max": 0.8323757671751082,
+              "std": 0.1211408024777377
+            },
+            "end_to_end_seconds": {
+              "median": 1.168648838531226,
+              "min": 0.8566380520351231,
+              "max": 1.2411897708661854,
+              "std": 0.20432528894300964
+            },
+            "peak_rss_bytes": {
+              "median": 891998208.0,
+              "min": 891965440.0,
+              "max": 892014592.0,
+              "std": 25026.973395385496
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011284822830930352,
+              "min": 0.0011284822830930352,
+              "max": 0.0011284822830930352,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 13370.3134765625,
+              "min": 13370.3134765625,
+              "max": 13370.3134765625,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.24433049753572939,
+              "min": 0.24433049753572939,
+              "max": 0.24433049753572939,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.543508149880528,
+              "min": 0.543508149880528,
+              "max": 0.543508149880528,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5435081498805279,
+              "min": 0.5435081498805279,
+              "max": 0.5435081498805279,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.660858905741639,
+              "min": 0.660858905741639,
+              "max": 0.660858905741639,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.46154939846411075,
+              "min": 0.46154939846411075,
+              "max": 0.46154939846411075,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.6547808553539213,
+              "min": 0.6547808553539213,
+              "max": 0.6547808553539213,
+              "std": 0.0
+            }
+          }
+        },
+        "faiss-opq-pq": {
+          "10": {
+            "raw_runs": [
+              {
+                "method": "faiss-opq-pq",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 5.915875276084989,
+                "encode_seconds": 0.26046784222126007,
+                "cluster_seconds": 0.5413983641192317,
+                "end_to_end_seconds": 6.717741482425481,
+                "peak_rss_bytes": 950063104,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 15212.36328125,
+                "adjusted_rand_index": 0.34595390948709387,
+                "normalized_mutual_info": 0.544154408073328,
+                "v_measure": 0.5441544080733282,
+                "homogeneity": 0.4782028168159544,
+                "completeness": 0.6312077553460353,
+                "purity": 0.4193993420354452
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 2.093661902938038,
+                "encode_seconds": 0.3279886650852859,
+                "cluster_seconds": 0.6031974470242858,
+                "end_to_end_seconds": 3.02484801504761,
+                "peak_rss_bytes": 1027571712,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 15212.36328125,
+                "adjusted_rand_index": 0.34595390948709387,
+                "normalized_mutual_info": 0.544154408073328,
+                "v_measure": 0.5441544080733282,
+                "homogeneity": 0.4782028168159544,
+                "completeness": 0.6312077553460353,
+                "purity": 0.4193993420354452
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 1.9667655359953642,
+                "encode_seconds": 0.26335055520758033,
+                "cluster_seconds": 0.5084718149155378,
+                "end_to_end_seconds": 2.7385879061184824,
+                "peak_rss_bytes": 964968448,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 15212.36328125,
+                "adjusted_rand_index": 0.34595390948709387,
+                "normalized_mutual_info": 0.544154408073328,
+                "v_measure": 0.5441544080733282,
+                "homogeneity": 0.4782028168159544,
+                "completeness": 0.6312077553460353,
+                "purity": 0.4193993420354452
+              }
+            ],
+            "method": "faiss-opq-pq",
+            "k": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 2.093661902938038,
+              "min": 1.9667655359953642,
+              "max": 5.915875276084989,
+              "std": 2.2442847968813804
+            },
+            "encode_seconds": {
+              "median": 0.26335055520758033,
+              "min": 0.26046784222126007,
+              "max": 0.3279886650852859,
+              "std": 0.03817821543533038
+            },
+            "cluster_seconds": {
+              "median": 0.5413983641192317,
+              "min": 0.5084718149155378,
+              "max": 0.6031974470242858,
+              "std": 0.048090591021478904
+            },
+            "end_to_end_seconds": {
+              "median": 3.02484801504761,
+              "min": 2.7385879061184824,
+              "max": 6.717741482425481,
+              "std": 2.2193493864645353
+            },
+            "peak_rss_bytes": {
+              "median": 964968448.0,
+              "min": 950063104.0,
+              "max": 1027571712.0,
+              "std": 41127691.92265656
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009462346788495779,
+              "min": 0.0009462346788495779,
+              "max": 0.0009462346788495779,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 15212.36328125,
+              "min": 15212.36328125,
+              "max": 15212.36328125,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.34595390948709387,
+              "min": 0.34595390948709387,
+              "max": 0.34595390948709387,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.544154408073328,
+              "min": 0.544154408073328,
+              "max": 0.544154408073328,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5441544080733282,
+              "min": 0.5441544080733282,
+              "max": 0.5441544080733282,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.4782028168159544,
+              "min": 0.4782028168159544,
+              "max": 0.4782028168159544,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.6312077553460353,
+              "min": 0.6312077553460353,
+              "max": 0.6312077553460353,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.4193993420354452,
+              "min": 0.4193993420354452,
+              "max": 0.4193993420354452,
+              "std": 0.0
+            }
+          },
+          "20": {
+            "raw_runs": [
+              {
+                "method": "faiss-opq-pq",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 5.915875276084989,
+                "encode_seconds": 0.26046784222126007,
+                "cluster_seconds": 1.0351199870929122,
+                "end_to_end_seconds": 7.211463105399162,
+                "peak_rss_bytes": 950063104,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 14536.87109375,
+                "adjusted_rand_index": 0.4339298859376035,
+                "normalized_mutual_info": 0.5814386453270279,
+                "v_measure": 0.5814386453270278,
+                "homogeneity": 0.5710151317149033,
+                "completeness": 0.5922497838429635,
+                "purity": 0.5553433089249709
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 2.093661902938038,
+                "encode_seconds": 0.3279886650852859,
+                "cluster_seconds": 1.0171369151212275,
+                "end_to_end_seconds": 3.4387874831445515,
+                "peak_rss_bytes": 1027571712,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 14536.87109375,
+                "adjusted_rand_index": 0.4339298859376035,
+                "normalized_mutual_info": 0.5814386453270279,
+                "v_measure": 0.5814386453270278,
+                "homogeneity": 0.5710151317149033,
+                "completeness": 0.5922497838429635,
+                "purity": 0.5553433089249709
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.9667655359953642,
+                "encode_seconds": 0.26335055520758033,
+                "cluster_seconds": 1.0118110356852412,
+                "end_to_end_seconds": 3.2419271268881857,
+                "peak_rss_bytes": 964968448,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 14536.87109375,
+                "adjusted_rand_index": 0.4339298859376035,
+                "normalized_mutual_info": 0.5814386453270279,
+                "v_measure": 0.5814386453270278,
+                "homogeneity": 0.5710151317149033,
+                "completeness": 0.5922497838429635,
+                "purity": 0.5553433089249709
+              }
+            ],
+            "method": "faiss-opq-pq",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 2.093661902938038,
+              "min": 1.9667655359953642,
+              "max": 5.915875276084989,
+              "std": 2.2442847968813804
+            },
+            "encode_seconds": {
+              "median": 0.26335055520758033,
+              "min": 0.26046784222126007,
+              "max": 0.3279886650852859,
+              "std": 0.03817821543533038
+            },
+            "cluster_seconds": {
+              "median": 1.0171369151212275,
+              "min": 1.0118110356852412,
+              "max": 1.0351199870929122,
+              "std": 0.012213811069377021
+            },
+            "end_to_end_seconds": {
+              "median": 3.4387874831445515,
+              "min": 3.2419271268881857,
+              "max": 7.211463105399162,
+              "std": 2.237150391134247
+            },
+            "peak_rss_bytes": {
+              "median": 964968448.0,
+              "min": 950063104.0,
+              "max": 1027571712.0,
+              "std": 41127691.92265656
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009462346788495779,
+              "min": 0.0009462346788495779,
+              "max": 0.0009462346788495779,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 14536.87109375,
+              "min": 14536.87109375,
+              "max": 14536.87109375,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.4339298859376035,
+              "min": 0.4339298859376035,
+              "max": 0.4339298859376035,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5814386453270279,
+              "min": 0.5814386453270279,
+              "max": 0.5814386453270279,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5814386453270278,
+              "min": 0.5814386453270278,
+              "max": 0.5814386453270278,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5710151317149033,
+              "min": 0.5710151317149033,
+              "max": 0.5710151317149033,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5922497838429635,
+              "min": 0.5922497838429635,
+              "max": 0.5922497838429635,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5553433089249709,
+              "min": 0.5553433089249709,
+              "max": 0.5553433089249709,
+              "std": 0.0
+            }
+          },
+          "40": {
+            "raw_runs": [
+              {
+                "method": "faiss-opq-pq",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 5.915875276084989,
+                "encode_seconds": 0.26046784222126007,
+                "cluster_seconds": 1.799201151356101,
+                "end_to_end_seconds": 7.97554426966235,
+                "peak_rss_bytes": 950063104,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 13888.3798828125,
+                "adjusted_rand_index": 0.36433559278161903,
+                "normalized_mutual_info": 0.5651096868228119,
+                "v_measure": 0.5651096868228119,
+                "homogeneity": 0.6233846400890506,
+                "completeness": 0.5167985636303688,
+                "purity": 0.6320704658813542
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 2.093661902938038,
+                "encode_seconds": 0.3279886650852859,
+                "cluster_seconds": 1.793118049390614,
+                "end_to_end_seconds": 4.214768617413938,
+                "peak_rss_bytes": 1027571712,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 13888.3798828125,
+                "adjusted_rand_index": 0.36433559278161903,
+                "normalized_mutual_info": 0.5651096868228119,
+                "v_measure": 0.5651096868228119,
+                "homogeneity": 0.6233846400890506,
+                "completeness": 0.5167985636303688,
+                "purity": 0.6320704658813542
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 1.9667655359953642,
+                "encode_seconds": 0.26335055520758033,
+                "cluster_seconds": 1.8922009938396513,
+                "end_to_end_seconds": 4.122317085042596,
+                "peak_rss_bytes": 964968448,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 13888.3798828125,
+                "adjusted_rand_index": 0.36433559278161903,
+                "normalized_mutual_info": 0.5651096868228119,
+                "v_measure": 0.5651096868228119,
+                "homogeneity": 0.6233846400890506,
+                "completeness": 0.5167985636303688,
+                "purity": 0.6320704658813542
+              }
+            ],
+            "method": "faiss-opq-pq",
+            "k": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 2.093661902938038,
+              "min": 1.9667655359953642,
+              "max": 5.915875276084989,
+              "std": 2.2442847968813804
+            },
+            "encode_seconds": {
+              "median": 0.26335055520758033,
+              "min": 0.26046784222126007,
+              "max": 0.3279886650852859,
+              "std": 0.03817821543533038
+            },
+            "cluster_seconds": {
+              "median": 1.799201151356101,
+              "min": 1.793118049390614,
+              "max": 1.8922009938396513,
+              "std": 0.05553288021850763
+            },
+            "end_to_end_seconds": {
+              "median": 4.214768617413938,
+              "min": 4.122317085042596,
+              "max": 7.97554426966235,
+              "std": 2.198459329040641
+            },
+            "peak_rss_bytes": {
+              "median": 964968448.0,
+              "min": 950063104.0,
+              "max": 1027571712.0,
+              "std": 41127691.92265656
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009462346788495779,
+              "min": 0.0009462346788495779,
+              "max": 0.0009462346788495779,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 13888.3798828125,
+              "min": 13888.3798828125,
+              "max": 13888.3798828125,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.36433559278161903,
+              "min": 0.36433559278161903,
+              "max": 0.36433559278161903,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5651096868228119,
+              "min": 0.5651096868228119,
+              "max": 0.5651096868228119,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5651096868228119,
+              "min": 0.5651096868228119,
+              "max": 0.5651096868228119,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.6233846400890506,
+              "min": 0.6233846400890506,
+              "max": 0.6233846400890506,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5167985636303688,
+              "min": 0.5167985636303688,
+              "max": 0.5167985636303688,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.6320704658813542,
+              "min": 0.6320704658813542,
+              "max": 0.6320704658813542,
+              "std": 0.0
+            }
+          },
+          "80": {
+            "raw_runs": [
+              {
+                "method": "faiss-opq-pq",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 5.915875276084989,
+                "encode_seconds": 0.26046784222126007,
+                "cluster_seconds": 3.360452020075172,
+                "end_to_end_seconds": 9.536795138381422,
+                "peak_rss_bytes": 950063104,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 13256.3740234375,
+                "adjusted_rand_index": 0.24200729986424757,
+                "normalized_mutual_info": 0.5381631905233765,
+                "v_measure": 0.5381631905233766,
+                "homogeneity": 0.6558930927952479,
+                "completeness": 0.45626554757503224,
+                "purity": 0.6500053061657646
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 2.093661902938038,
+                "encode_seconds": 0.3279886650852859,
+                "cluster_seconds": 3.5092827170155942,
+                "end_to_end_seconds": 5.930933285038918,
+                "peak_rss_bytes": 1027571712,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 13256.3740234375,
+                "adjusted_rand_index": 0.24200729986424757,
+                "normalized_mutual_info": 0.5381631905233765,
+                "v_measure": 0.5381631905233766,
+                "homogeneity": 0.6558930927952479,
+                "completeness": 0.45626554757503224,
+                "purity": 0.6500053061657646
+              },
+              {
+                "method": "faiss-opq-pq",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 1.9667655359953642,
+                "encode_seconds": 0.26335055520758033,
+                "cluster_seconds": 3.399995672982186,
+                "end_to_end_seconds": 5.630111764185131,
+                "peak_rss_bytes": 964968448,
+                "reconstruction_mse_sample": 0.0009462346788495779,
+                "inertia_sample": 13256.3740234375,
+                "adjusted_rand_index": 0.24200729986424757,
+                "normalized_mutual_info": 0.5381631905233765,
+                "v_measure": 0.5381631905233766,
+                "homogeneity": 0.6558930927952479,
+                "completeness": 0.45626554757503224,
+                "purity": 0.6500053061657646
+              }
+            ],
+            "method": "faiss-opq-pq",
+            "k": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 2.093661902938038,
+              "min": 1.9667655359953642,
+              "max": 5.915875276084989,
+              "std": 2.2442847968813804
+            },
+            "encode_seconds": {
+              "median": 0.26335055520758033,
+              "min": 0.26046784222126007,
+              "max": 0.3279886650852859,
+              "std": 0.03817821543533038
+            },
+            "cluster_seconds": {
+              "median": 3.399995672982186,
+              "min": 3.360452020075172,
+              "max": 3.5092827170155942,
+              "std": 0.07709078504222823
+            },
+            "end_to_end_seconds": {
+              "median": 5.930933285038918,
+              "min": 5.630111764185131,
+              "max": 9.536795138381422,
+              "std": 2.1738946723573163
+            },
+            "peak_rss_bytes": {
+              "median": 964968448.0,
+              "min": 950063104.0,
+              "max": 1027571712.0,
+              "std": 41127691.92265656
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009462346788495779,
+              "min": 0.0009462346788495779,
+              "max": 0.0009462346788495779,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 13256.3740234375,
+              "min": 13256.3740234375,
+              "max": 13256.3740234375,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.24200729986424757,
+              "min": 0.24200729986424757,
+              "max": 0.24200729986424757,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5381631905233765,
+              "min": 0.5381631905233765,
+              "max": 0.5381631905233765,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5381631905233766,
+              "min": 0.5381631905233766,
+              "max": 0.5381631905233766,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.6558930927952479,
+              "min": 0.6558930927952479,
+              "max": 0.6558930927952479,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.45626554757503224,
+              "min": 0.45626554757503224,
+              "max": 0.45626554757503224,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.6500053061657646,
+              "min": 0.6500053061657646,
+              "max": 0.6500053061657646,
+              "std": 0.0
+            }
+          }
+        },
+        "clostera-fastest": {
+          "10": {
+            "raw_runs": [
+              {
+                "method": "clostera-fastest",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.39383788919076324,
+                "encode_seconds": 0.005009404383599758,
+                "cluster_seconds": 0.05474648904055357,
+                "end_to_end_seconds": 0.45359378261491656,
+                "peak_rss_bytes": 820690944,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 19086.912109375,
+                "adjusted_rand_index": 0.2606209772516655,
+                "normalized_mutual_info": 0.4614584449388811,
+                "v_measure": 0.4614584449388811,
+                "homogeneity": 0.3993998902832864,
+                "completeness": 0.5463500401928086,
+                "purity": 0.36490501963281335
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.3806507969275117,
+                "encode_seconds": 0.004971677903085947,
+                "cluster_seconds": 0.05263423966243863,
+                "end_to_end_seconds": 0.43825671449303627,
+                "peak_rss_bytes": 855494656,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 19086.912109375,
+                "adjusted_rand_index": 0.2606209772516655,
+                "normalized_mutual_info": 0.4614584449388811,
+                "v_measure": 0.4614584449388811,
+                "homogeneity": 0.3993998902832864,
+                "completeness": 0.5463500401928086,
+                "purity": 0.36490501963281335
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 0.333495301194489,
+                "encode_seconds": 0.006241637747734785,
+                "cluster_seconds": 0.0525251803919673,
+                "end_to_end_seconds": 0.3922621193341911,
+                "peak_rss_bytes": 855830528,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 19086.912109375,
+                "adjusted_rand_index": 0.2606209772516655,
+                "normalized_mutual_info": 0.4614584449388811,
+                "v_measure": 0.4614584449388811,
+                "homogeneity": 0.3993998902832864,
+                "completeness": 0.5463500401928086,
+                "purity": 0.36490501963281335
+              }
+            ],
+            "method": "clostera-fastest",
+            "k": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.3806507969275117,
+              "min": 0.333495301194489,
+              "max": 0.39383788919076324,
+              "std": 0.03172477503538501
+            },
+            "encode_seconds": {
+              "median": 0.005009404383599758,
+              "min": 0.004971677903085947,
+              "max": 0.006241637747734785,
+              "std": 0.0007225672238668622
+            },
+            "cluster_seconds": {
+              "median": 0.05263423966243863,
+              "min": 0.0525251803919673,
+              "max": 0.05474648904055357,
+              "std": 0.0012521783334191966
+            },
+            "end_to_end_seconds": {
+              "median": 0.43825671449303627,
+              "min": 0.3922621193341911,
+              "max": 0.45359378261491656,
+              "std": 0.031917344718249856
+            },
+            "peak_rss_bytes": {
+              "median": 855494656.0,
+              "min": 820690944.0,
+              "max": 855830528.0,
+              "std": 20191588.771368735
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011272872798144817,
+              "min": 0.0011272872798144817,
+              "max": 0.0011272872798144817,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 19086.912109375,
+              "min": 19086.912109375,
+              "max": 19086.912109375,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.2606209772516655,
+              "min": 0.2606209772516655,
+              "max": 0.2606209772516655,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.4614584449388811,
+              "min": 0.4614584449388811,
+              "max": 0.4614584449388811,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.4614584449388811,
+              "min": 0.4614584449388811,
+              "max": 0.4614584449388811,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.3993998902832864,
+              "min": 0.3993998902832864,
+              "max": 0.3993998902832864,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5463500401928086,
+              "min": 0.5463500401928086,
+              "max": 0.5463500401928086,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.36490501963281335,
+              "min": 0.36490501963281335,
+              "max": 0.36490501963281335,
+              "std": 0.0
+            }
+          },
+          "20": {
+            "raw_runs": [
+              {
+                "method": "clostera-fastest",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.39383788919076324,
+                "encode_seconds": 0.005009404383599758,
+                "cluster_seconds": 0.07066997000947595,
+                "end_to_end_seconds": 0.46951726358383894,
+                "peak_rss_bytes": 820690944,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 18126.392578125,
+                "adjusted_rand_index": 0.3346708852855443,
+                "normalized_mutual_info": 0.5194223999611322,
+                "v_measure": 0.5194223999611323,
+                "homogeneity": 0.5116749472083042,
+                "completeness": 0.5274080735882632,
+                "purity": 0.5371962220099756
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.3806507969275117,
+                "encode_seconds": 0.004971677903085947,
+                "cluster_seconds": 0.0748492619022727,
+                "end_to_end_seconds": 0.46047173673287034,
+                "peak_rss_bytes": 855494656,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 18126.392578125,
+                "adjusted_rand_index": 0.3346708852855443,
+                "normalized_mutual_info": 0.5194223999611322,
+                "v_measure": 0.5194223999611323,
+                "homogeneity": 0.5116749472083042,
+                "completeness": 0.5274080735882632,
+                "purity": 0.5371962220099756
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.333495301194489,
+                "encode_seconds": 0.006241637747734785,
+                "cluster_seconds": 0.07642105594277382,
+                "end_to_end_seconds": 0.4161579948849976,
+                "peak_rss_bytes": 855830528,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 18126.392578125,
+                "adjusted_rand_index": 0.3346708852855443,
+                "normalized_mutual_info": 0.5194223999611322,
+                "v_measure": 0.5194223999611323,
+                "homogeneity": 0.5116749472083042,
+                "completeness": 0.5274080735882632,
+                "purity": 0.5371962220099756
+              }
+            ],
+            "method": "clostera-fastest",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.3806507969275117,
+              "min": 0.333495301194489,
+              "max": 0.39383788919076324,
+              "std": 0.03172477503538501
+            },
+            "encode_seconds": {
+              "median": 0.005009404383599758,
+              "min": 0.004971677903085947,
+              "max": 0.006241637747734785,
+              "std": 0.0007225672238668622
+            },
+            "cluster_seconds": {
+              "median": 0.0748492619022727,
+              "min": 0.07066997000947595,
+              "max": 0.07642105594277382,
+              "std": 0.0029724290471803295
+            },
+            "end_to_end_seconds": {
+              "median": 0.46047173673287034,
+              "min": 0.4161579948849976,
+              "max": 0.46951726358383894,
+              "std": 0.028556204313151312
+            },
+            "peak_rss_bytes": {
+              "median": 855494656.0,
+              "min": 820690944.0,
+              "max": 855830528.0,
+              "std": 20191588.771368735
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011272872798144817,
+              "min": 0.0011272872798144817,
+              "max": 0.0011272872798144817,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 18126.392578125,
+              "min": 18126.392578125,
+              "max": 18126.392578125,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.3346708852855443,
+              "min": 0.3346708852855443,
+              "max": 0.3346708852855443,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5194223999611322,
+              "min": 0.5194223999611322,
+              "max": 0.5194223999611322,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5194223999611323,
+              "min": 0.5194223999611323,
+              "max": 0.5194223999611323,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5116749472083042,
+              "min": 0.5116749472083042,
+              "max": 0.5116749472083042,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5274080735882632,
+              "min": 0.5274080735882632,
+              "max": 0.5274080735882632,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5371962220099756,
+              "min": 0.5371962220099756,
+              "max": 0.5371962220099756,
+              "std": 0.0
+            }
+          },
+          "40": {
+            "raw_runs": [
+              {
+                "method": "clostera-fastest",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.39383788919076324,
+                "encode_seconds": 0.005009404383599758,
+                "cluster_seconds": 0.12327998410910368,
+                "end_to_end_seconds": 0.5221272776834667,
+                "peak_rss_bytes": 820695040,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 17384.91796875,
+                "adjusted_rand_index": 0.31199997439149596,
+                "normalized_mutual_info": 0.5078350629586791,
+                "v_measure": 0.5078350629586792,
+                "homogeneity": 0.559179251939288,
+                "completeness": 0.4651268265570715,
+                "purity": 0.5850047755491882
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.3806507969275117,
+                "encode_seconds": 0.004971677903085947,
+                "cluster_seconds": 0.10112886689603329,
+                "end_to_end_seconds": 0.4867513417266309,
+                "peak_rss_bytes": 855498752,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 17384.91796875,
+                "adjusted_rand_index": 0.31199997439149596,
+                "normalized_mutual_info": 0.5078350629586791,
+                "v_measure": 0.5078350629586792,
+                "homogeneity": 0.559179251939288,
+                "completeness": 0.4651268265570715,
+                "purity": 0.5850047755491882
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 0.333495301194489,
+                "encode_seconds": 0.006241637747734785,
+                "cluster_seconds": 0.1149748689495027,
+                "end_to_end_seconds": 0.4547118078917265,
+                "peak_rss_bytes": 855834624,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 17384.91796875,
+                "adjusted_rand_index": 0.31199997439149596,
+                "normalized_mutual_info": 0.5078350629586791,
+                "v_measure": 0.5078350629586792,
+                "homogeneity": 0.559179251939288,
+                "completeness": 0.4651268265570715,
+                "purity": 0.5850047755491882
+              }
+            ],
+            "method": "clostera-fastest",
+            "k": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.3806507969275117,
+              "min": 0.333495301194489,
+              "max": 0.39383788919076324,
+              "std": 0.03172477503538501
+            },
+            "encode_seconds": {
+              "median": 0.005009404383599758,
+              "min": 0.004971677903085947,
+              "max": 0.006241637747734785,
+              "std": 0.0007225672238668622
+            },
+            "cluster_seconds": {
+              "median": 0.1149748689495027,
+              "min": 0.10112886689603329,
+              "max": 0.12327998410910368,
+              "std": 0.011190462490190003
+            },
+            "end_to_end_seconds": {
+              "median": 0.4867513417266309,
+              "min": 0.4547118078917265,
+              "max": 0.5221272776834667,
+              "std": 0.033721492010341525
+            },
+            "peak_rss_bytes": {
+              "median": 855498752.0,
+              "min": 820695040.0,
+              "max": 855834624.0,
+              "std": 20191588.771368735
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011272872798144817,
+              "min": 0.0011272872798144817,
+              "max": 0.0011272872798144817,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 17384.91796875,
+              "min": 17384.91796875,
+              "max": 17384.91796875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.31199997439149596,
+              "min": 0.31199997439149596,
+              "max": 0.31199997439149596,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5078350629586791,
+              "min": 0.5078350629586791,
+              "max": 0.5078350629586791,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5078350629586792,
+              "min": 0.5078350629586792,
+              "max": 0.5078350629586792,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.559179251939288,
+              "min": 0.559179251939288,
+              "max": 0.559179251939288,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.4651268265570715,
+              "min": 0.4651268265570715,
+              "max": 0.4651268265570715,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5850047755491882,
+              "min": 0.5850047755491882,
+              "max": 0.5850047755491882,
+              "std": 0.0
+            }
+          },
+          "80": {
+            "raw_runs": [
+              {
+                "method": "clostera-fastest",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.39383788919076324,
+                "encode_seconds": 0.005009404383599758,
+                "cluster_seconds": 0.14956990396603942,
+                "end_to_end_seconds": 0.5484171975404024,
+                "peak_rss_bytes": 820695040,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 16593.4921875,
+                "adjusted_rand_index": 0.23751931687940195,
+                "normalized_mutual_info": 0.4929181660258014,
+                "v_measure": 0.49291816602580135,
+                "homogeneity": 0.5934590767842837,
+                "completeness": 0.4215083069030288,
+                "purity": 0.5960416003395946
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.3806507969275117,
+                "encode_seconds": 0.004971677903085947,
+                "cluster_seconds": 0.1432153107598424,
+                "end_to_end_seconds": 0.52883778559044,
+                "peak_rss_bytes": 855498752,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 16593.4921875,
+                "adjusted_rand_index": 0.23751931687940195,
+                "normalized_mutual_info": 0.4929181660258014,
+                "v_measure": 0.49291816602580135,
+                "homogeneity": 0.5934590767842837,
+                "completeness": 0.4215083069030288,
+                "purity": 0.5960416003395946
+              },
+              {
+                "method": "clostera-fastest",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 0.333495301194489,
+                "encode_seconds": 0.006241637747734785,
+                "cluster_seconds": 0.1383179910480976,
+                "end_to_end_seconds": 0.4780549299903214,
+                "peak_rss_bytes": 855834624,
+                "reconstruction_mse_sample": 0.0011272872798144817,
+                "inertia_sample": 16593.4921875,
+                "adjusted_rand_index": 0.23751931687940195,
+                "normalized_mutual_info": 0.4929181660258014,
+                "v_measure": 0.49291816602580135,
+                "homogeneity": 0.5934590767842837,
+                "completeness": 0.4215083069030288,
+                "purity": 0.5960416003395946
+              }
+            ],
+            "method": "clostera-fastest",
+            "k": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.3806507969275117,
+              "min": 0.333495301194489,
+              "max": 0.39383788919076324,
+              "std": 0.03172477503538501
+            },
+            "encode_seconds": {
+              "median": 0.005009404383599758,
+              "min": 0.004971677903085947,
+              "max": 0.006241637747734785,
+              "std": 0.0007225672238668622
+            },
+            "cluster_seconds": {
+              "median": 0.1432153107598424,
+              "min": 0.1383179910480976,
+              "max": 0.14956990396603942,
+              "std": 0.005641662572449058
+            },
+            "end_to_end_seconds": {
+              "median": 0.52883778559044,
+              "min": 0.4780549299903214,
+              "max": 0.5484171975404024,
+              "std": 0.03631597557090179
+            },
+            "peak_rss_bytes": {
+              "median": 855498752.0,
+              "min": 820695040.0,
+              "max": 855834624.0,
+              "std": 20191588.771368735
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0011272872798144817,
+              "min": 0.0011272872798144817,
+              "max": 0.0011272872798144817,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 16593.4921875,
+              "min": 16593.4921875,
+              "max": 16593.4921875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.23751931687940195,
+              "min": 0.23751931687940195,
+              "max": 0.23751931687940195,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.4929181660258014,
+              "min": 0.4929181660258014,
+              "max": 0.4929181660258014,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.49291816602580135,
+              "min": 0.49291816602580135,
+              "max": 0.49291816602580135,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5934590767842837,
+              "min": 0.5934590767842837,
+              "max": 0.5934590767842837,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.4215083069030288,
+              "min": 0.4215083069030288,
+              "max": 0.4215083069030288,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5960416003395946,
+              "min": 0.5960416003395946,
+              "max": 0.5960416003395946,
+              "std": 0.0
+            }
+          }
+        },
+        "clostera-quality": {
+          "10": {
+            "raw_runs": [
+              {
+                "method": "clostera-quality",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 1.5152564137242734,
+                "encode_seconds": 0.06319971289485693,
+                "cluster_seconds": 0.08850208017975092,
+                "end_to_end_seconds": 1.6669582067988813,
+                "peak_rss_bytes": 967639040,
+                "reconstruction_mse_sample": 0.0009018300916068256,
+                "inertia_sample": 18430.296875,
+                "adjusted_rand_index": 0.20173762586013977,
+                "normalized_mutual_info": 0.37849428719605277,
+                "v_measure": 0.37849428719605277,
+                "homogeneity": 0.3277998393661555,
+                "completeness": 0.4477371077337535,
+                "purity": 0.3108882521489971
+              },
+              {
+                "method": "clostera-quality",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 1.3219098681584,
+                "encode_seconds": 0.06261246930807829,
+                "cluster_seconds": 0.10035250429064035,
+                "end_to_end_seconds": 1.4848748417571187,
+                "peak_rss_bytes": 978358272,
+                "reconstruction_mse_sample": 0.0009020810830406845,
+                "inertia_sample": 18246.01953125,
+                "adjusted_rand_index": 0.28251855968786704,
+                "normalized_mutual_info": 0.45767901781766746,
+                "v_measure": 0.4576790178176675,
+                "homogeneity": 0.40406360266346125,
+                "completeness": 0.5276997838603384,
+                "purity": 0.38623580600657964
+              },
+              {
+                "method": "clostera-quality",
+                "k": 10,
+                "final_cluster_count": 10,
+                "pq_fit_seconds": 1.480673064943403,
+                "encode_seconds": 0.06264946283772588,
+                "cluster_seconds": 0.10336962528526783,
+                "end_to_end_seconds": 1.6466921530663967,
+                "peak_rss_bytes": 987971584,
+                "reconstruction_mse_sample": 0.0009022337035275996,
+                "inertia_sample": 18390.6875,
+                "adjusted_rand_index": 0.23684144869407772,
+                "normalized_mutual_info": 0.40889419292214535,
+                "v_measure": 0.4088941929221453,
+                "homogeneity": 0.3582216682236389,
+                "completeness": 0.47626456779112974,
+                "purity": 0.33434150482861086
+              }
+            ],
+            "method": "clostera-quality",
+            "k": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 10.0,
+              "min": 10.0,
+              "max": 10.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 1.480673064943403,
+              "min": 1.3219098681584,
+              "max": 1.5152564137242734,
+              "std": 0.10310564755672476
+            },
+            "encode_seconds": {
+              "median": 0.06264946283772588,
+              "min": 0.06261246930807829,
+              "max": 0.06319971289485693,
+              "std": 0.0003288866767396626
+            },
+            "cluster_seconds": {
+              "median": 0.10035250429064035,
+              "min": 0.08850208017975092,
+              "max": 0.10336962528526783,
+              "std": 0.007858959517314738
+            },
+            "end_to_end_seconds": {
+              "median": 1.6466921530663967,
+              "min": 1.4848748417571187,
+              "max": 1.6669582067988813,
+              "std": 0.09979137153597292
+            },
+            "peak_rss_bytes": {
+              "median": 978358272.0,
+              "min": 967639040.0,
+              "max": 987971584.0,
+              "std": 10171283.49645137
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009020810830406845,
+              "min": 0.0009018300916068256,
+              "max": 0.0009022337035275996,
+              "std": 2.0379413447872745e-07
+            },
+            "inertia_sample": {
+              "median": 18390.6875,
+              "min": 18246.01953125,
+              "max": 18430.296875,
+              "std": 97.00160066522723
+            },
+            "adjusted_rand_index": {
+              "median": 0.23684144869407772,
+              "min": 0.20173762586013977,
+              "max": 0.28251855968786704,
+              "std": 0.04050562947783741
+            },
+            "normalized_mutual_info": {
+              "median": 0.40889419292214535,
+              "min": 0.37849428719605277,
+              "max": 0.45767901781766746,
+              "std": 0.03994649540710622
+            },
+            "v_measure": {
+              "median": 0.4088941929221453,
+              "min": 0.37849428719605277,
+              "max": 0.4576790178176675,
+              "std": 0.03994649540710626
+            },
+            "homogeneity": {
+              "median": 0.3582216682236389,
+              "min": 0.3277998393661555,
+              "max": 0.40406360266346125,
+              "std": 0.03839082402624892
+            },
+            "completeness": {
+              "median": 0.47626456779112974,
+              "min": 0.4477371077337535,
+              "max": 0.5276997838603384,
+              "std": 0.040524533726983406
+            },
+            "purity": {
+              "median": 0.33434150482861086,
+              "min": 0.3108882521489971,
+              "max": 0.38623580600657964,
+              "std": 0.03855802430174736
+            }
+          },
+          "20": {
+            "raw_runs": [
+              {
+                "method": "clostera-quality",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.5152564137242734,
+                "encode_seconds": 0.06319971289485693,
+                "cluster_seconds": 0.11043965304270387,
+                "end_to_end_seconds": 1.6888957796618342,
+                "peak_rss_bytes": 938827776,
+                "reconstruction_mse_sample": 0.0009018300916068256,
+                "inertia_sample": 17570.05859375,
+                "adjusted_rand_index": 0.32003029550360845,
+                "normalized_mutual_info": 0.4845583404068902,
+                "v_measure": 0.4845583404068903,
+                "homogeneity": 0.4785742490834551,
+                "completeness": 0.49069397677788607,
+                "purity": 0.508914358484559
+              },
+              {
+                "method": "clostera-quality",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.3219098681584,
+                "encode_seconds": 0.06261246930807829,
+                "cluster_seconds": 0.10450572706758976,
+                "end_to_end_seconds": 1.489028064534068,
+                "peak_rss_bytes": 949542912,
+                "reconstruction_mse_sample": 0.0009020810830406845,
+                "inertia_sample": 17535.70703125,
+                "adjusted_rand_index": 0.33373272524456127,
+                "normalized_mutual_info": 0.48999051136681326,
+                "v_measure": 0.48999051136681326,
+                "homogeneity": 0.48680542311323394,
+                "completeness": 0.49321755313827365,
+                "purity": 0.5148042024832856
+              },
+              {
+                "method": "clostera-quality",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.480673064943403,
+                "encode_seconds": 0.06264946283772588,
+                "cluster_seconds": 0.12375062704086304,
+                "end_to_end_seconds": 1.667073154821992,
+                "peak_rss_bytes": 959156224,
+                "reconstruction_mse_sample": 0.0009022337035275996,
+                "inertia_sample": 17522.28515625,
+                "adjusted_rand_index": 0.33954970207154767,
+                "normalized_mutual_info": 0.49366850951139474,
+                "v_measure": 0.4936685095113947,
+                "homogeneity": 0.4900347722126718,
+                "completeness": 0.4973565396500104,
+                "purity": 0.5307757614347872
+              }
+            ],
+            "method": "clostera-quality",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 1.480673064943403,
+              "min": 1.3219098681584,
+              "max": 1.5152564137242734,
+              "std": 0.10310564755672476
+            },
+            "encode_seconds": {
+              "median": 0.06264946283772588,
+              "min": 0.06261246930807829,
+              "max": 0.06319971289485693,
+              "std": 0.0003288866767396626
+            },
+            "cluster_seconds": {
+              "median": 0.11043965304270387,
+              "min": 0.10450572706758976,
+              "max": 0.12375062704086304,
+              "std": 0.009855283534219071
+            },
+            "end_to_end_seconds": {
+              "median": 1.667073154821992,
+              "min": 1.489028064534068,
+              "max": 1.6888957796618342,
+              "std": 0.1096383332301628
+            },
+            "peak_rss_bytes": {
+              "median": 949542912.0,
+              "min": 938827776.0,
+              "max": 959156224.0,
+              "std": 10169199.453878231
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009020810830406845,
+              "min": 0.0009018300916068256,
+              "max": 0.0009022337035275996,
+              "std": 2.0379413447872745e-07
+            },
+            "inertia_sample": {
+              "median": 17535.70703125,
+              "min": 17522.28515625,
+              "max": 17570.05859375,
+              "std": 24.63898640120787
+            },
+            "adjusted_rand_index": {
+              "median": 0.33373272524456127,
+              "min": 0.32003029550360845,
+              "max": 0.33954970207154767,
+              "std": 0.010021651834702314
+            },
+            "normalized_mutual_info": {
+              "median": 0.48999051136681326,
+              "min": 0.4845583404068902,
+              "max": 0.49366850951139474,
+              "std": 0.004583145441034367
+            },
+            "v_measure": {
+              "median": 0.48999051136681326,
+              "min": 0.4845583404068903,
+              "max": 0.4936685095113947,
+              "std": 0.004583145441034313
+            },
+            "homogeneity": {
+              "median": 0.48680542311323394,
+              "min": 0.4785742490834551,
+              "max": 0.4900347722126718,
+              "std": 0.005909378307823599
+            },
+            "completeness": {
+              "median": 0.49321755313827365,
+              "min": 0.49069397677788607,
+              "max": 0.4973565396500104,
+              "std": 0.003363762551470598
+            },
+            "purity": {
+              "median": 0.5148042024832856,
+              "min": 0.508914358484559,
+              "max": 0.5307757614347872,
+              "std": 0.011311512547127027
+            }
+          },
+          "40": {
+            "raw_runs": [
+              {
+                "method": "clostera-quality",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 1.5152564137242734,
+                "encode_seconds": 0.06319971289485693,
+                "cluster_seconds": 0.1337137627415359,
+                "end_to_end_seconds": 1.7121698893606663,
+                "peak_rss_bytes": 938827776,
+                "reconstruction_mse_sample": 0.0009018300916068256,
+                "inertia_sample": 16944.49609375,
+                "adjusted_rand_index": 0.3107889710371896,
+                "normalized_mutual_info": 0.4882731336487817,
+                "v_measure": 0.4882731336487817,
+                "homogeneity": 0.5386097726095435,
+                "completeness": 0.44654093533690786,
+                "purity": 0.5605964130319431
+              },
+              {
+                "method": "clostera-quality",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 1.3219098681584,
+                "encode_seconds": 0.06261246930807829,
+                "cluster_seconds": 0.15902257896959782,
+                "end_to_end_seconds": 1.5435449164360762,
+                "peak_rss_bytes": 949542912,
+                "reconstruction_mse_sample": 0.0009020810830406845,
+                "inertia_sample": 16979.46875,
+                "adjusted_rand_index": 0.2807561440439815,
+                "normalized_mutual_info": 0.4850751726226119,
+                "v_measure": 0.48507517262261185,
+                "homogeneity": 0.5359547441077384,
+                "completeness": 0.44301829853511376,
+                "purity": 0.5556616788708479
+              },
+              {
+                "method": "clostera-quality",
+                "k": 40,
+                "final_cluster_count": 40,
+                "pq_fit_seconds": 1.480673064943403,
+                "encode_seconds": 0.06264946283772588,
+                "cluster_seconds": 0.13253799313679338,
+                "end_to_end_seconds": 1.6758605209179223,
+                "peak_rss_bytes": 959156224,
+                "reconstruction_mse_sample": 0.0009022337035275996,
+                "inertia_sample": 16942.99609375,
+                "adjusted_rand_index": 0.2819752008417329,
+                "normalized_mutual_info": 0.48398247765092905,
+                "v_measure": 0.483982477650929,
+                "homogeneity": 0.5339472593010685,
+                "completeness": 0.44256857089379326,
+                "purity": 0.5586331316990343
+              }
+            ],
+            "method": "clostera-quality",
+            "k": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 40.0,
+              "min": 40.0,
+              "max": 40.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 1.480673064943403,
+              "min": 1.3219098681584,
+              "max": 1.5152564137242734,
+              "std": 0.10310564755672476
+            },
+            "encode_seconds": {
+              "median": 0.06264946283772588,
+              "min": 0.06261246930807829,
+              "max": 0.06319971289485693,
+              "std": 0.0003288866767396626
+            },
+            "cluster_seconds": {
+              "median": 0.1337137627415359,
+              "min": 0.13253799313679338,
+              "max": 0.15902257896959782,
+              "std": 0.014963020527088507
+            },
+            "end_to_end_seconds": {
+              "median": 1.6758605209179223,
+              "min": 1.5435449164360762,
+              "max": 1.7121698893606663,
+              "std": 0.08875074733950697
+            },
+            "peak_rss_bytes": {
+              "median": 949542912.0,
+              "min": 938827776.0,
+              "max": 959156224.0,
+              "std": 10169199.453878231
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009020810830406845,
+              "min": 0.0009018300916068256,
+              "max": 0.0009022337035275996,
+              "std": 2.0379413447872745e-07
+            },
+            "inertia_sample": {
+              "median": 16944.49609375,
+              "min": 16942.99609375,
+              "max": 16979.46875,
+              "std": 20.63811740086503
+            },
+            "adjusted_rand_index": {
+              "median": 0.2819752008417329,
+              "min": 0.2807561440439815,
+              "max": 0.3107889710371896,
+              "std": 0.016998481057419523
+            },
+            "normalized_mutual_info": {
+              "median": 0.4850751726226119,
+              "min": 0.48398247765092905,
+              "max": 0.4882731336487817,
+              "std": 0.002229748338488417
+            },
+            "v_measure": {
+              "median": 0.48507517262261185,
+              "min": 0.483982477650929,
+              "max": 0.4882731336487817,
+              "std": 0.0022297483384884484
+            },
+            "homogeneity": {
+              "median": 0.5359547441077384,
+              "min": 0.5339472593010685,
+              "max": 0.5386097726095435,
+              "std": 0.0023387390458006227
+            },
+            "completeness": {
+              "median": 0.44301829853511376,
+              "min": 0.44256857089379326,
+              "max": 0.44654093533690786,
+              "std": 0.002175274092217771
+            },
+            "purity": {
+              "median": 0.5586331316990343,
+              "min": 0.5556616788708479,
+              "max": 0.5605964130319431,
+              "std": 0.0024844720010149712
+            }
+          },
+          "80": {
+            "raw_runs": [
+              {
+                "method": "clostera-quality",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 1.5152564137242734,
+                "encode_seconds": 0.06319971289485693,
+                "cluster_seconds": 0.19730580365285277,
+                "end_to_end_seconds": 1.7757619302719831,
+                "peak_rss_bytes": 938827776,
+                "reconstruction_mse_sample": 0.0009018300916068256,
+                "inertia_sample": 16312.1376953125,
+                "adjusted_rand_index": 0.23319061192331272,
+                "normalized_mutual_info": 0.47630738894765484,
+                "v_measure": 0.4763073889476549,
+                "homogeneity": 0.5776309589464488,
+                "completeness": 0.4052258024679914,
+                "purity": 0.5854292688103576
+              },
+              {
+                "method": "clostera-quality",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 1.3219098681584,
+                "encode_seconds": 0.06261246930807829,
+                "cluster_seconds": 0.22704734513536096,
+                "end_to_end_seconds": 1.6115696826018393,
+                "peak_rss_bytes": 949542912,
+                "reconstruction_mse_sample": 0.0009020810830406845,
+                "inertia_sample": 16283.697265625,
+                "adjusted_rand_index": 0.21568973205907513,
+                "normalized_mutual_info": 0.4928146679414936,
+                "v_measure": 0.4928146679414936,
+                "homogeneity": 0.6000055057967794,
+                "completeness": 0.41811799050786036,
+                "purity": 0.6040539106441686
+              },
+              {
+                "method": "clostera-quality",
+                "k": 80,
+                "final_cluster_count": 80,
+                "pq_fit_seconds": 1.480673064943403,
+                "encode_seconds": 0.06264946283772588,
+                "cluster_seconds": 0.2306023887358606,
+                "end_to_end_seconds": 1.7739249165169895,
+                "peak_rss_bytes": 959156224,
+                "reconstruction_mse_sample": 0.0009022337035275996,
+                "inertia_sample": 16337.099609375,
+                "adjusted_rand_index": 0.2270677365690148,
+                "normalized_mutual_info": 0.4792140254518205,
+                "v_measure": 0.47921402545182046,
+                "homogeneity": 0.5802953275139895,
+                "completeness": 0.40812327247243724,
+                "purity": 0.588135413350313
+              }
+            ],
+            "method": "clostera-quality",
+            "k": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 80.0,
+              "min": 80.0,
+              "max": 80.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 1.480673064943403,
+              "min": 1.3219098681584,
+              "max": 1.5152564137242734,
+              "std": 0.10310564755672476
+            },
+            "encode_seconds": {
+              "median": 0.06264946283772588,
+              "min": 0.06261246930807829,
+              "max": 0.06319971289485693,
+              "std": 0.0003288866767396626
+            },
+            "cluster_seconds": {
+              "median": 0.22704734513536096,
+              "min": 0.19730580365285277,
+              "max": 0.2306023887358606,
+              "std": 0.01828414706308531
+            },
+            "end_to_end_seconds": {
+              "median": 1.7739249165169895,
+              "min": 1.6115696826018393,
+              "max": 1.7757619302719831,
+              "std": 0.09427061294853327
+            },
+            "peak_rss_bytes": {
+              "median": 949542912.0,
+              "min": 938827776.0,
+              "max": 959156224.0,
+              "std": 10169199.453878231
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0009020810830406845,
+              "min": 0.0009018300916068256,
+              "max": 0.0009022337035275996,
+              "std": 2.0379413447872745e-07
+            },
+            "inertia_sample": {
+              "median": 16312.1376953125,
+              "min": 16283.697265625,
+              "max": 16337.099609375,
+              "std": 26.72004713215164
+            },
+            "adjusted_rand_index": {
+              "median": 0.2270677365690148,
+              "min": 0.21568973205907513,
+              "max": 0.23319061192331272,
+              "std": 0.008880966400632247
+            },
+            "normalized_mutual_info": {
+              "median": 0.4792140254518205,
+              "min": 0.47630738894765484,
+              "max": 0.4928146679414936,
+              "std": 0.00881207761805428
+            },
+            "v_measure": {
+              "median": 0.47921402545182046,
+              "min": 0.4763073889476549,
+              "max": 0.4928146679414936,
+              "std": 0.00881207761805427
+            },
+            "homogeneity": {
+              "median": 0.5802953275139895,
+              "min": 0.5776309589464488,
+              "max": 0.6000055057967794,
+              "std": 0.012221636105425891
+            },
+            "completeness": {
+              "median": 0.40812327247243724,
+              "min": 0.4052258024679914,
+              "max": 0.41811799050786036,
+              "std": 0.006763852865165141
+            },
+            "purity": {
+              "median": 0.588135413350313,
+              "min": 0.5854292688103576,
+              "max": 0.6040539106441686,
+              "std": 0.010063126235613512
+            }
+          }
+        },
+        "original-pqkmeans": {
+          "20": {
+            "raw_runs": [
+              {
+                "method": "original-pqkmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.0993816759437323,
+                "encode_seconds": 0.16011212300509214,
+                "cluster_seconds": 0.07930334936827421,
+                "end_to_end_seconds": 1.3387971483170986,
+                "peak_rss_bytes": 999108608,
+                "reconstruction_mse_sample": 0.001127461320720613,
+                "inertia_sample": 18208.0390625,
+                "adjusted_rand_index": 0.33904188028718224,
+                "normalized_mutual_info": 0.5146593511359598,
+                "v_measure": 0.5146593511359597,
+                "homogeneity": 0.5078973044559173,
+                "completeness": 0.5216038845781832,
+                "purity": 0.5157593123209169
+              },
+              {
+                "method": "original-pqkmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.0985061172395945,
+                "encode_seconds": 0.16349519323557615,
+                "cluster_seconds": 0.0800647591240704,
+                "end_to_end_seconds": 1.342066069599241,
+                "peak_rss_bytes": 999108608,
+                "reconstruction_mse_sample": 0.0011274607386440039,
+                "inertia_sample": 18175.6171875,
+                "adjusted_rand_index": 0.3367246772524954,
+                "normalized_mutual_info": 0.5067327829338472,
+                "v_measure": 0.5067327829338472,
+                "homogeneity": 0.5009867094313621,
+                "completeness": 0.5126121950935449,
+                "purity": 0.5104000848986522
+              },
+              {
+                "method": "original-pqkmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 1.1107126050628722,
+                "encode_seconds": 0.17358476482331753,
+                "cluster_seconds": 0.08069789223372936,
+                "end_to_end_seconds": 1.364995262119919,
+                "peak_rss_bytes": 999124992,
+                "reconstruction_mse_sample": 0.0011277287267148495,
+                "inertia_sample": 18284.95703125,
+                "adjusted_rand_index": 0.32738403249299675,
+                "normalized_mutual_info": 0.49768570619295255,
+                "v_measure": 0.4976857061929525,
+                "homogeneity": 0.49555252836562885,
+                "completeness": 0.4998373285650149,
+                "purity": 0.5090735434574976
+              }
+            ],
+            "method": "original-pqkmeans",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 1.0993816759437323,
+              "min": 1.0985061172395945,
+              "max": 1.1107126050628722,
+              "std": 0.006808755426253162
+            },
+            "encode_seconds": {
+              "median": 0.16349519323557615,
+              "min": 0.16011212300509214,
+              "max": 0.17358476482331753,
+              "std": 0.0070090025035752
+            },
+            "cluster_seconds": {
+              "median": 0.0800647591240704,
+              "min": 0.07930334936827421,
+              "max": 0.08069789223372936,
+              "std": 0.0006982540314193088
+            },
+            "end_to_end_seconds": {
+              "median": 1.342066069599241,
+              "min": 1.3387971483170986,
+              "max": 1.364995262119919,
+              "std": 0.014275707120984076
+            },
+            "peak_rss_bytes": {
+              "median": 999108608.0,
+              "min": 999108608.0,
+              "max": 999124992.0,
+              "std": 9459.306810402828
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.001127461320720613,
+              "min": 0.0011274607386440039,
+              "max": 0.0011277287267148495,
+              "std": 1.545552278218167e-07
+            },
+            "inertia_sample": {
+              "median": 18208.0390625,
+              "min": 18175.6171875,
+              "max": 18284.95703125,
+              "std": 56.158634430239985
+            },
+            "adjusted_rand_index": {
+              "median": 0.3367246772524954,
+              "min": 0.32738403249299675,
+              "max": 0.33904188028718224,
+              "std": 0.006171473211742166
+            },
+            "normalized_mutual_info": {
+              "median": 0.5067327829338472,
+              "min": 0.49768570619295255,
+              "max": 0.5146593511359598,
+              "std": 0.008492984395661096
+            },
+            "v_measure": {
+              "median": 0.5067327829338472,
+              "min": 0.4976857061929525,
+              "max": 0.5146593511359597,
+              "std": 0.00849298439566107
+            },
+            "homogeneity": {
+              "median": 0.5009867094313621,
+              "min": 0.49555252836562885,
+              "max": 0.5078973044559173,
+              "std": 0.006187085261089398
+            },
+            "completeness": {
+              "median": 0.5126121950935449,
+              "min": 0.4998373285650149,
+              "max": 0.5216038845781832,
+              "std": 0.010937935936335704
+            },
+            "purity": {
+              "median": 0.5104000848986522,
+              "min": 0.5090735434574976,
+              "max": 0.5157593123209169,
+              "std": 0.003539786623835813
+            }
+          }
+        },
+        "sklearn-minibatch-kmeans": {
+          "20": {
+            "raw_runs": [
+              {
+                "method": "sklearn-minibatch-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.43451942782849073,
+                "end_to_end_seconds": 0.43451942782849073,
+                "peak_rss_bytes": 493907968,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14405.607421875,
+                "adjusted_rand_index": 0.39844016670693133,
+                "normalized_mutual_info": 0.5649823205493694,
+                "v_measure": 0.5649823205493694,
+                "homogeneity": 0.5606338194581858,
+                "completeness": 0.5693988063998687,
+                "purity": 0.5633556192295447
+              },
+              {
+                "method": "sklearn-minibatch-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.4543661130592227,
+                "end_to_end_seconds": 0.4543661130592227,
+                "peak_rss_bytes": 494202880,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14405.607421875,
+                "adjusted_rand_index": 0.39844016670693133,
+                "normalized_mutual_info": 0.5649823205493694,
+                "v_measure": 0.5649823205493694,
+                "homogeneity": 0.5606338194581858,
+                "completeness": 0.5693988063998687,
+                "purity": 0.5633556192295447
+              },
+              {
+                "method": "sklearn-minibatch-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.4342144699767232,
+                "end_to_end_seconds": 0.4342144699767232,
+                "peak_rss_bytes": 494575616,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14405.607421875,
+                "adjusted_rand_index": 0.39844016670693133,
+                "normalized_mutual_info": 0.5649823205493694,
+                "v_measure": 0.5649823205493694,
+                "homogeneity": 0.5606338194581858,
+                "completeness": 0.5693988063998687,
+                "purity": 0.5633556192295447
+              }
+            ],
+            "method": "sklearn-minibatch-kmeans",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "encode_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "cluster_seconds": {
+              "median": 0.43451942782849073,
+              "min": 0.4342144699767232,
+              "max": 0.4543661130592227,
+              "std": 0.01154752955443688
+            },
+            "end_to_end_seconds": {
+              "median": 0.43451942782849073,
+              "min": 0.4342144699767232,
+              "max": 0.4543661130592227,
+              "std": 0.01154752955443688
+            },
+            "peak_rss_bytes": {
+              "median": 494202880.0,
+              "min": 493907968.0,
+              "max": 494575616.0,
+              "std": 334579.1050817928
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 14405.607421875,
+              "min": 14405.607421875,
+              "max": 14405.607421875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.39844016670693133,
+              "min": 0.39844016670693133,
+              "max": 0.39844016670693133,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5649823205493694,
+              "min": 0.5649823205493694,
+              "max": 0.5649823205493694,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5649823205493694,
+              "min": 0.5649823205493694,
+              "max": 0.5649823205493694,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5606338194581858,
+              "min": 0.5606338194581858,
+              "max": 0.5606338194581858,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5693988063998687,
+              "min": 0.5693988063998687,
+              "max": 0.5693988063998687,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5633556192295447,
+              "min": 0.5633556192295447,
+              "max": 0.5633556192295447,
+              "std": 0.0
+            }
+          }
+        }
+      },
+      "auto_k": {
+        "true_k": 20,
+        "candidates": [
+          10,
+          20,
+          40,
+          80
+        ],
+        "sample_size": 18846,
+        "selected_by_method": {
+          "bic": 80,
+          "davies_bouldin": 10,
+          "centroid_silhouette": 20,
+          "elbow": 20
+        },
+        "absolute_error": {
+          "bic": 60,
+          "davies_bouldin": 10,
+          "centroid_silhouette": 0,
+          "elbow": 0
+        },
+        "exact_match_by_method": {
+          "bic": false,
+          "davies_bouldin": false,
+          "centroid_silhouette": true,
+          "elbow": true
+        }
+      }
+    }
+  ]
+}

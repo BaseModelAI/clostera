@@ -46,9 +46,19 @@ dev = [
   "matplotlib>=3.9",
 ]
 benchmarks = [
+  "datasets>=2.20",
+  "faiss-cpu>=1.8",
   "matplotlib>=3.9",
+  "open_clip_torch>=2.24",
   "pandas>=2.2",
-  "scikit-learn>=1.5",
+  "pqkmeans",
+  "psutil>=5.9",
+  "pyarrow>=15",
+  "scikit-learn>=1.4",
+  "sentence-transformers>=3.0",
+  "torch>=2.4",
+  "torchvision>=0.19",
+  "transformers>=4.45",
 ]
 notebook = [
   "ipykernel>=6.29",

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import gc
+import importlib.util
 import math
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -21,7 +23,29 @@ from ._io import (
     sample_array_rows,
     sample_parquet_rows,
 )
-from ._clostera import _RustPQKMeans, _RustProductQuantizer
+def _load_dev_extension() -> None:
+    package_root = Path(__file__).resolve().parents[2]
+    candidates = [
+        package_root / "target" / "release" / "lib_clostera.so",
+        package_root / "target" / "maturin" / "lib_clostera.so",
+    ]
+    for candidate in candidates:
+        if not candidate.exists():
+            continue
+        spec = importlib.util.spec_from_file_location("clostera._clostera", candidate)
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["clostera._clostera"] = module
+        spec.loader.exec_module(module)
+        return
+
+
+try:
+    from ._clostera import _RustPQKMeans, _RustProductQuantizer
+except ModuleNotFoundError:  # pragma: no cover - exercised in editable/dev installs
+    _load_dev_extension()
+    from ._clostera import _RustPQKMeans, _RustProductQuantizer
 
 
 def _temporary_codes_path() -> Path:
