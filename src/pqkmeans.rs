@@ -9,13 +9,16 @@ use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
 use crate::error::{Result, invalid_argument};
+use crate::flash::{assign_l2_flash_into, flash_exact_enabled};
 use crate::math::{apply_rotation, apply_rotation_into, argmin_slice};
-use crate::pdx::{PdxMatrix, pdx_exact_enabled};
+use crate::pdx::{PdxMatrix, pdx_exact_enabled, pdx_pruning_enabled};
 use crate::pq4::{
     PackedPq4Codes, QuantizedPq4LookupTables, assign_pq4_lookup_into,
     assign_pq4_lookup_quantized_reusing_into, pq4_fastscan_enabled, selected_pq4_scan_cluster,
 };
-use crate::simd::{DistanceKernel, add_assign, scaled_add_assign, select_lookup_min};
+use crate::simd::{
+    DistanceKernel, add_assign, nearest_l2_center_any, scaled_add_assign, select_lookup_min,
+};
 
 const EARLY_STOPPING_MIN_ITERATIONS: usize = 3;
 const EARLY_STOPPING_PATIENCE: usize = 2;
@@ -1465,8 +1468,27 @@ impl PqKMeans {
                         "PDX exact assignment matrix does not match input vectors",
                     ));
                 }
-                pdx.assign_l2_into(
+                if pdx_pruning_enabled() {
+                    pdx.assign_l2_pruned_into(
+                        centers_raw_slice,
+                        self.k,
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    )?;
+                } else {
+                    pdx.assign_l2_into(
+                        centers_raw_slice,
+                        self.k,
+                        &mut assignment.labels,
+                        &mut assignment.distances,
+                    )?;
+                }
+            } else if flash_exact_enabled() {
+                assign_l2_flash_into(
+                    vector_slice,
                     centers_raw_slice,
+                    vectors.nrows(),
+                    self.dim,
                     self.k,
                     &mut assignment.labels,
                     &mut assignment.distances,
@@ -2504,13 +2526,12 @@ fn assign_hybrid_pq4_quantized_with_lookup_into(
                         for lane in 0..label_block.len() {
                             let start = lane * top_l;
                             let stop = start + top_l;
+                            let distance = quantized
+                                .approximate_distance_for_cluster(cluster, scratch.scores[lane]);
                             push_top_candidate_slot(
                                 &mut scratch.candidates[start..stop],
                                 &mut scratch.candidate_lens[lane],
-                                ClusterCandidate {
-                                    cluster,
-                                    distance: scratch.scores[lane] as f32,
-                                },
+                                ClusterCandidate { cluster, distance },
                             );
                         }
                     }
@@ -2601,7 +2622,6 @@ fn assign_exact_dense_into(
 ) {
     debug_assert_eq!(labels.len(), rows);
     debug_assert_eq!(distances.len(), rows);
-    let kernel = DistanceKernel::for_subdim(dim);
     labels
         .par_chunks_mut(ASSIGN_CHUNK_ROWS)
         .zip(distances.par_chunks_mut(ASSIGN_CHUNK_ROWS))
@@ -2611,16 +2631,8 @@ fn assign_exact_dense_into(
             for lane in 0..label_chunk.len() {
                 let row = row_start + lane;
                 let vector_row = &vectors[row * dim..(row + 1) * dim];
-                let mut best_cluster = 0usize;
-                let mut best_distance = f32::INFINITY;
-                for cluster in 0..k {
-                    let center = &centers_raw[cluster * dim..(cluster + 1) * dim];
-                    let current = kernel.distance(vector_row, center);
-                    if current < best_distance {
-                        best_distance = current;
-                        best_cluster = cluster;
-                    }
-                }
+                let (best_cluster, best_distance) =
+                    nearest_l2_center_any(vector_row, centers_raw, k, dim);
                 label_chunk[lane] = best_cluster;
                 distance_chunk[lane] = best_distance;
             }

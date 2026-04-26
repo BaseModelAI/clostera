@@ -97,6 +97,45 @@ def sample_parquet_rows(
     return sampled
 
 
+def random_sample_parquet_rows(
+    path: PathLike,
+    *,
+    train_rows: int,
+    seed: int = 0,
+    column: str | None = None,
+    batch_size: int = 65_536,
+) -> np.ndarray:
+    total_rows = parquet_num_rows(path)
+    if total_rows == 0:
+        raise ValueError("parquet file contains no rows")
+    train_rows = min(int(train_rows), total_rows)
+    if train_rows == total_rows:
+        return sample_parquet_rows(
+            path,
+            train_rows=train_rows,
+            column=column,
+            batch_size=batch_size,
+        )
+
+    rng = np.random.default_rng(int(seed))
+    targets = np.sort(rng.choice(total_rows, size=train_rows, replace=False).astype(np.int64, copy=False))
+    sampled: np.ndarray | None = None
+    cursor = 0
+    row_offset = 0
+    for batch in iter_parquet_matrices(path, column=column, batch_size=batch_size):
+        if sampled is None:
+            sampled = np.empty((train_rows, batch.shape[1]), dtype=np.float32)
+        batch_end = row_offset + len(batch)
+        while cursor < len(targets) and targets[cursor] < batch_end:
+            sampled[cursor] = batch[targets[cursor] - row_offset]
+            cursor += 1
+        row_offset = batch_end
+
+    if sampled is None:
+        raise ValueError("failed to read parquet rows")
+    return sampled
+
+
 def sample_array_rows(data: object, *, train_rows: int) -> np.ndarray:
     matrix = np.asarray(data)
     if matrix.ndim != 2:
@@ -114,6 +153,53 @@ def sample_array_rows(data: object, *, train_rows: int) -> np.ndarray:
     for out_idx, row_idx in enumerate(targets):
         sampled[out_idx] = np.asarray(matrix[row_idx], dtype=np.float32)
     return sampled
+
+
+def random_sample_array_rows(data: object, *, train_rows: int, seed: int = 0) -> np.ndarray:
+    matrix = np.asarray(data)
+    if matrix.ndim != 2:
+        raise ValueError("expected a 2D matrix of vectors")
+
+    total_rows = matrix.shape[0]
+    if total_rows == 0:
+        raise ValueError("input matrix contains no rows")
+    train_rows = min(int(train_rows), total_rows)
+    if train_rows == total_rows:
+        return as_float32_matrix(matrix)
+
+    rng = np.random.default_rng(int(seed))
+    targets = np.sort(rng.choice(total_rows, size=train_rows, replace=False).astype(np.int64, copy=False))
+    return np.ascontiguousarray(matrix[targets], dtype=np.float32)
+
+
+def lightweight_coreset_sample_array(
+    data: object,
+    *,
+    train_rows: int,
+    seed: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    matrix = as_float32_matrix(data)
+    total_rows = matrix.shape[0]
+    if total_rows == 0:
+        raise ValueError("input matrix contains no rows")
+    train_rows = min(int(train_rows), total_rows)
+    if train_rows == total_rows:
+        return matrix, np.ones(total_rows, dtype=np.float32)
+
+    mean = np.mean(matrix, axis=0, dtype=np.float64).astype(np.float32)
+    distances = np.sum((matrix - mean) ** 2, axis=1, dtype=np.float64)
+    distance_sum = float(np.sum(distances))
+    if distance_sum <= 0.0 or not np.isfinite(distance_sum):
+        probabilities = np.full(total_rows, 1.0 / total_rows, dtype=np.float64)
+    else:
+        probabilities = 0.5 / total_rows + 0.5 * distances / distance_sum
+        probabilities = probabilities / np.sum(probabilities)
+
+    rng = np.random.default_rng(int(seed))
+    indices = rng.choice(total_rows, size=train_rows, replace=True, p=probabilities)
+    sampled = np.ascontiguousarray(matrix[indices], dtype=np.float32)
+    weights = (1.0 / (train_rows * probabilities[indices])).astype(np.float32)
+    return sampled, weights
 
 
 def recommend_encode_batch_rows(

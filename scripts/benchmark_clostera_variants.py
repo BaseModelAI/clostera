@@ -57,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--variants",
         type=str,
-        default="clostera-fastest,clostera-quality,quality-adc,quality-hybrid-L2,quality-hybrid-L4,quality-hybrid-L8,quality-hybrid-L16",
+        default="clostera-dense-exact,clostera-dense-exact-random,clostera-dense-exact-faisslike,clostera-dense-exact-sharded,clostera-dense-exact-row,clostera-dense-exact-blas,clostera-dense-exact-nredo,clostera-dense-exact-bound,clostera-fastest,clostera-quality,quality-adc,quality-hybrid-L2,quality-hybrid-L4,quality-hybrid-L8,quality-hybrid-L16",
     )
     return parser.parse_args()
 
@@ -88,9 +88,13 @@ def sample_indices(length: int, sample_rows: int) -> np.ndarray:
     return np.linspace(0, length - 1, num=sample_rows, dtype=np.int64)
 
 
-def train_matrix(vectors: np.ndarray, train_rows: int) -> np.ndarray:
+def train_matrix(vectors: np.ndarray, train_rows: int, *, seed: int = 0) -> np.ndarray:
     rows = min(int(train_rows), len(vectors))
-    return np.ascontiguousarray(vectors[sample_indices(len(vectors), rows)], dtype=np.float32)
+    if rows == len(vectors):
+        return np.ascontiguousarray(vectors, dtype=np.float32)
+    rng = np.random.default_rng(int(seed))
+    indices = np.sort(rng.choice(len(vectors), size=rows, replace=False))
+    return np.ascontiguousarray(vectors[indices], dtype=np.float32)
 
 
 def k_values(manifest: dict[str, Any], explicit_k: int | None, multipliers: list[float]) -> list[int]:
@@ -127,6 +131,78 @@ def cleanup_memmap_array(array: np.ndarray | None, path: Path | None) -> None:
 
 
 def variant_config(variant: str) -> dict[str, Any]:
+    if variant in {"clostera-dense-exact", "dense-exact"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+        }
+    if variant in {"clostera-dense-exact-row", "dense-exact-row"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+            "dense_assign": "row",
+        }
+    if variant in {"clostera-dense-exact-random", "dense-exact-random"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+            "dense_init": "random",
+        }
+    if variant in {"clostera-dense-exact-faisslike", "dense-exact-faisslike"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+            "dense_init": "random",
+            "dense_assign": "blas",
+            "dense_update": "sharded",
+        }
+    if variant in {"clostera-dense-exact-sharded", "dense-exact-sharded"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+            "dense_update": "sharded",
+        }
+    if variant in {"clostera-dense-exact-blas", "dense-exact-blas"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+            "dense_assign": "blas",
+        }
+    if variant in {"clostera-dense-exact-nredo", "dense-exact-nredo"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 3,
+        }
+    if variant in {"clostera-dense-exact-bound", "dense-exact-bound"}:
+        return {
+            "dense_exact": True,
+            "opq_iterations": 0,
+            "quality_mode": "dense",
+            "top_l": 0,
+            "nredo": 1,
+            "dense_early_abandon": "auto",
+        }
     if variant in {"clostera-fastest", "fastest+speed-wins"}:
         return {"opq_iterations": 0, "quality_mode": "compressed", "top_l": 1, "nredo": 1}
     if variant == "fastest+pq4":
@@ -154,6 +230,14 @@ def variant_config(variant: str) -> dict[str, Any]:
         return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1, "nredo": 1}
     if variant == "quality+adc+nredo":
         return {"opq_iterations": None, "quality_mode": "adc", "top_l": 1, "nredo": 4}
+    if variant == "quality+adc+coreset":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "adc",
+            "top_l": 1,
+            "nredo": 1,
+            "training_sample": "lightweight_coreset",
+        }
     if variant == "quality+adc+pq4":
         return {
             "opq_iterations": None,
@@ -172,6 +256,44 @@ def variant_config(variant: str) -> dict[str, Any]:
             "codebook_size": 16,
             "num_subquantizers_factor": 2,
             "pq4_fastscan": True,
+        }
+    if variant == "quality+adc+pq4-fastscan-lut-cluster":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "adc",
+            "top_l": 1,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+            "pq4_fastscan": True,
+            "pq4_lut_calibration": "cluster",
+        }
+    if variant == "quality+hybrid-exact":
+        return {"opq_iterations": None, "quality_mode": "hybrid", "top_l": 1_000_000_000, "nredo": 1}
+    if variant == "quality+hybrid-exact+flash":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "hybrid",
+            "top_l": 1_000_000_000,
+            "nredo": 1,
+            "flash_exact": True,
+        }
+    if variant == "quality+hybrid-exact+pdx":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "hybrid",
+            "top_l": 1_000_000_000,
+            "nredo": 1,
+            "pdx_exact": True,
+        }
+    if variant == "quality+hybrid-exact+pdx-prune":
+        return {
+            "opq_iterations": None,
+            "quality_mode": "hybrid",
+            "top_l": 1_000_000_000,
+            "nredo": 1,
+            "pdx_exact": True,
+            "pdx_prune": True,
         }
     if variant.startswith("quality+hybrid-L") and variant.endswith("+pq4"):
         top_l = int(variant.removeprefix("quality+hybrid-L").removesuffix("+pq4"))
@@ -193,6 +315,18 @@ def variant_config(variant: str) -> dict[str, Any]:
             "codebook_size": 16,
             "num_subquantizers_factor": 2,
             "pq4_fastscan": True,
+        }
+    if variant.startswith("quality+hybrid-L") and variant.endswith("+pq4-fastscan-lut-cluster"):
+        top_l = int(variant.removeprefix("quality+hybrid-L").removesuffix("+pq4-fastscan-lut-cluster"))
+        return {
+            "opq_iterations": None,
+            "quality_mode": "hybrid",
+            "top_l": top_l,
+            "nredo": 1,
+            "codebook_size": 16,
+            "num_subquantizers_factor": 2,
+            "pq4_fastscan": True,
+            "pq4_lut_calibration": "cluster",
         }
     for prefix in ("quality-hybrid-L", "quality+hybrid-L"):
         if variant.startswith(prefix):
@@ -287,11 +421,99 @@ def build_runner(
     batch_rows: int,
 ) -> Callable[[], dict[str, Any]]:
     config = variant_config(variant)
+    if config.get("dense_exact", False):
+        def run_dense() -> dict[str, Any]:
+            previous_bound = os.environ.get("CLOSTERA_DENSE_EARLY_ABANDON")
+            previous_assign = os.environ.get("CLOSTERA_DENSE_ASSIGN")
+            previous_update = os.environ.get("CLOSTERA_DENSE_UPDATE")
+            dense_early_abandon = config.get("dense_early_abandon")
+            dense_assign = config.get("dense_assign")
+            dense_update = config.get("dense_update")
+            dense_init = str(config.get("dense_init", "kmeans++"))
+            if dense_early_abandon:
+                os.environ["CLOSTERA_DENSE_EARLY_ABANDON"] = str(dense_early_abandon)
+            else:
+                os.environ.pop("CLOSTERA_DENSE_EARLY_ABANDON", None)
+            if dense_assign:
+                os.environ["CLOSTERA_DENSE_ASSIGN"] = str(dense_assign)
+            else:
+                os.environ.pop("CLOSTERA_DENSE_ASSIGN", None)
+            if dense_update:
+                os.environ["CLOSTERA_DENSE_UPDATE"] = str(dense_update)
+            else:
+                os.environ.pop("CLOSTERA_DENSE_UPDATE", None)
+            clusterer = clostera.DenseKMeans(
+                k=int(k),
+                iterations=int(cluster_iterations),
+                seed=int(seed),
+                metric="sqeuclidean",
+                nredo=int(config.get("nredo", 1)),
+                init=dense_init,
+            )
+            try:
+                labels, cluster_seconds, cluster_peak = timed_call(clusterer.fit_predict, vectors)
+            finally:
+                if previous_bound is None:
+                    os.environ.pop("CLOSTERA_DENSE_EARLY_ABANDON", None)
+                else:
+                    os.environ["CLOSTERA_DENSE_EARLY_ABANDON"] = previous_bound
+                if previous_assign is None:
+                    os.environ.pop("CLOSTERA_DENSE_ASSIGN", None)
+                else:
+                    os.environ["CLOSTERA_DENSE_ASSIGN"] = previous_assign
+                if previous_update is None:
+                    os.environ.pop("CLOSTERA_DENSE_UPDATE", None)
+                else:
+                    os.environ["CLOSTERA_DENSE_UPDATE"] = previous_update
+            labels = np.asarray(labels, dtype=np.int64)
+            sample_vectors = np.ascontiguousarray(vectors[sample_rows], dtype=np.float32)
+            sample_truth = np.asarray(truth[sample_rows], dtype=np.int64)
+            sample_labels = np.asarray(labels[sample_rows], dtype=np.int64)
+            dense_centers = np.asarray(clusterer.dense_centers_, dtype=np.float32)
+            payload = {
+                "variant": variant,
+                "quality_mode": "dense",
+                "fitted_quality_mode": clusterer.fitted_quality_mode_,
+                "refine_exact_top_l": 0,
+                "nredo": int(config.get("nredo", 1)),
+                "num_subquantizers": 0,
+                "codebook_size": 0,
+                "pq_bits": 0,
+                "packed_pq4_assignment": False,
+                "pq4_fastscan": False,
+                "pq4_lut_calibration": "none",
+                "flash_exact": False,
+                "pdx_exact": False,
+                "pdx_prune": False,
+                "dense_early_abandon": str(dense_early_abandon or "off"),
+                "dense_assign": str(dense_assign or "auto"),
+                "dense_update": str(dense_update or "auto"),
+                "dense_init": dense_init,
+                "training_sample": "none",
+                "k": int(k),
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": float(cluster_seconds),
+                "end_to_end_seconds": float(cluster_seconds),
+                "peak_rss_bytes": int(cluster_peak),
+                "cluster_sse_sample": inertia_from_assignments(sample_vectors, dense_centers, sample_labels),
+            }
+            payload.update(cluster_size_stats(labels, k))
+            payload.update(clustering_quality(sample_truth, sample_labels))
+            return payload
+
+        return run_dense
+
     variant_opq_iterations = opq_iterations if config["opq_iterations"] is None else int(config["opq_iterations"])
     quality_mode = str(config["quality_mode"])
     top_l = int(config["top_l"])
     nredo = int(config["nredo"])
     pq4_fastscan = bool(config.get("pq4_fastscan", False))
+    flash_exact = bool(config.get("flash_exact", False))
+    pdx_exact = bool(config.get("pdx_exact", False))
+    pdx_prune = bool(config.get("pdx_prune", False))
+    pq4_lut_calibration = str(config.get("pq4_lut_calibration", "global"))
+    training_sample = str(config.get("training_sample", "random"))
     variant_num_subquantizers, variant_codebook_size = variant_codec_settings(
         config,
         dim=int(vectors.shape[1]),
@@ -300,11 +522,32 @@ def build_runner(
     )
 
     def run() -> dict[str, Any]:
-        previous_fastscan = os.environ.get("CLOSTERA_PQ4_FASTSCAN")
+        previous_env = {
+            "CLOSTERA_PQ4_FASTSCAN": os.environ.get("CLOSTERA_PQ4_FASTSCAN"),
+            "CLOSTERA_PQ4_LUT_CALIBRATION": os.environ.get("CLOSTERA_PQ4_LUT_CALIBRATION"),
+            "CLOSTERA_FLASH_EXACT": os.environ.get("CLOSTERA_FLASH_EXACT"),
+            "CLOSTERA_PDX_EXACT": os.environ.get("CLOSTERA_PDX_EXACT"),
+            "CLOSTERA_PDX_PRUNE": os.environ.get("CLOSTERA_PDX_PRUNE"),
+            "CLOSTERA_DENSE_EARLY_ABANDON": os.environ.get("CLOSTERA_DENSE_EARLY_ABANDON"),
+        }
+        os.environ["CLOSTERA_PQ4_LUT_CALIBRATION"] = pq4_lut_calibration
         if pq4_fastscan:
             os.environ["CLOSTERA_PQ4_FASTSCAN"] = "1"
         else:
             os.environ.pop("CLOSTERA_PQ4_FASTSCAN", None)
+        if flash_exact:
+            os.environ["CLOSTERA_FLASH_EXACT"] = "1"
+        else:
+            os.environ.pop("CLOSTERA_FLASH_EXACT", None)
+        if pdx_exact:
+            os.environ["CLOSTERA_PDX_EXACT"] = "1"
+        else:
+            os.environ.pop("CLOSTERA_PDX_EXACT", None)
+        if pdx_prune:
+            os.environ["CLOSTERA_PDX_PRUNE"] = "1"
+        else:
+            os.environ.pop("CLOSTERA_PDX_PRUNE", None)
+        os.environ.pop("CLOSTERA_DENSE_EARLY_ABANDON", None)
         try:
             encoder = clostera.PQEncoder(
                 num_subquantizers=variant_num_subquantizers,
@@ -312,6 +555,7 @@ def build_runner(
                 iterations=pq_iterations,
                 seed=seed,
                 opq_iterations=variant_opq_iterations,
+                training_sample=training_sample,
             )
             _encoder, pq_fit_seconds, fit_peak = timed_call(encoder.fit, train)
 
@@ -353,6 +597,11 @@ def build_runner(
                     "pq_bits": int(np.log2(variant_codebook_size)) if variant_codebook_size > 0 else 0,
                     "packed_pq4_assignment": bool(variant_codebook_size == 16),
                     "pq4_fastscan": bool(pq4_fastscan),
+                    "pq4_lut_calibration": pq4_lut_calibration,
+                    "flash_exact": bool(flash_exact),
+                    "pdx_exact": bool(pdx_exact),
+                    "pdx_prune": bool(pdx_prune),
+                    "training_sample": training_sample,
                     "k": int(k),
                     "pq_fit_seconds": float(pq_fit_seconds),
                     "encode_seconds": float(encode_seconds),
@@ -381,10 +630,11 @@ def build_runner(
             finally:
                 cleanup_memmap_array(codes, codes_path)
         finally:
-            if previous_fastscan is None:
-                os.environ.pop("CLOSTERA_PQ4_FASTSCAN", None)
-            else:
-                os.environ["CLOSTERA_PQ4_FASTSCAN"] = previous_fastscan
+            for key, value in previous_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
     return run
 
@@ -422,7 +672,7 @@ def main() -> None:
             label_column=args.label_column,
         )
         sample_rows = sample_indices(len(vectors), args.sample_rows)
-        train = train_matrix(vectors, args.train_rows)
+        train = train_matrix(vectors, args.train_rows, seed=args.seed)
         num_subquantizers = infer_num_subquantizers(vectors.shape[1])
         dataset_name = str(manifest.get("name") or dataset_dir.name)
         dataset_results: dict[str, Any] = {

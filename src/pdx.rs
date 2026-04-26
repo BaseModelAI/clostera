@@ -117,6 +117,81 @@ impl PdxMatrix {
             })?;
         Ok(())
     }
+
+    pub(crate) fn assign_l2_pruned_into(
+        &self,
+        centers: &[f32],
+        k: usize,
+        labels: &mut [usize],
+        distances: &mut [f32],
+    ) -> Result<()> {
+        if k == 0 {
+            return Err(invalid_argument("k must be greater than zero"));
+        }
+        if centers.len() != k * self.dim {
+            return Err(invalid_argument(
+                "center matrix length does not match PDX shape",
+            ));
+        }
+        if labels.len() != self.rows || distances.len() != self.rows {
+            return Err(invalid_argument(
+                "assignment output length does not match PDX rows",
+            ));
+        }
+
+        let block_len = self.dim * PDX_BLOCK_ROWS;
+        labels
+            .par_chunks_mut(PDX_BLOCK_ROWS)
+            .zip(distances.par_chunks_mut(PDX_BLOCK_ROWS))
+            .enumerate()
+            .try_for_each(|(block_idx, (label_block, distance_block))| -> Result<()> {
+                let block = &self.blocks[block_idx * block_len..(block_idx + 1) * block_len];
+                let rows = label_block.len();
+                let mut best_labels = [0usize; PDX_BLOCK_ROWS];
+                let mut best_distances = [f32::INFINITY; PDX_BLOCK_ROWS];
+                let mut current_distances = [0.0f32; PDX_BLOCK_ROWS];
+                let mut active = [false; PDX_BLOCK_ROWS];
+
+                for cluster in 0..k {
+                    current_distances[..rows].fill(0.0);
+                    active[..rows].fill(true);
+                    let mut active_count = rows;
+                    let center = &centers[cluster * self.dim..(cluster + 1) * self.dim];
+                    for d in 0..self.dim {
+                        let center_value = center[d];
+                        let values = &block[d * PDX_BLOCK_ROWS..d * PDX_BLOCK_ROWS + rows];
+                        for lane in 0..rows {
+                            if !active[lane] {
+                                continue;
+                            }
+                            let diff = values[lane] - center_value;
+                            let distance = current_distances[lane] + diff * diff;
+                            current_distances[lane] = distance;
+                            if distance >= best_distances[lane] {
+                                active[lane] = false;
+                                active_count -= 1;
+                            }
+                        }
+                        if active_count == 0 {
+                            break;
+                        }
+                    }
+
+                    for lane in 0..rows {
+                        let distance = current_distances[lane];
+                        if distance < best_distances[lane] {
+                            best_distances[lane] = distance;
+                            best_labels[lane] = cluster;
+                        }
+                    }
+                }
+
+                label_block.copy_from_slice(&best_labels[..rows]);
+                distance_block.copy_from_slice(&best_distances[..rows]);
+                Ok(())
+            })?;
+        Ok(())
+    }
 }
 
 pub(crate) fn pdx_exact_enabled() -> bool {
@@ -131,6 +206,25 @@ pub(crate) fn pdx_exact_enabled() -> bool {
                         .replace('_', "")
                         .as_str(),
                     "1" | "true" | "yes" | "on" | "auto"
+                )
+            })
+            .unwrap_or(false)
+    })
+}
+
+pub(crate) fn pdx_pruning_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("CLOSTERA_PDX_PRUNE")
+            .or_else(|_| std::env::var("CLOSTERA_DIM_PRUNE"))
+            .map(|value| {
+                matches!(
+                    value
+                        .to_ascii_lowercase()
+                        .replace('-', "")
+                        .replace('_', "")
+                        .as_str(),
+                    "1" | "true" | "yes" | "on" | "auto" | "pdx"
                 )
             })
             .unwrap_or(false)
@@ -195,6 +289,35 @@ mod tests {
         let (labels, distances) = row_major_assign(&vectors, &centers, rows, dim, k);
         assert_eq!(pdx_labels, labels);
         for (left, right) in pdx_distances.iter().zip(distances.iter()) {
+            assert!((left - right).abs() < 1.0e-5);
+        }
+    }
+
+    #[test]
+    fn pdx_pruned_assignment_matches_unpruned_assignment() {
+        let rows = 141;
+        let dim = 23;
+        let k = 13;
+        let vectors: Vec<f32> = (0..rows * dim)
+            .map(|idx| ((idx * 19 + 11) % 109) as f32 / 17.0)
+            .collect();
+        let centers: Vec<f32> = (0..k * dim)
+            .map(|idx| ((idx * 23 + 7) % 103) as f32 / 13.0)
+            .collect();
+        let pdx = PdxMatrix::from_row_major(&vectors, rows, dim).unwrap();
+
+        let mut labels = vec![0usize; rows];
+        let mut distances = vec![0.0f32; rows];
+        pdx.assign_l2_into(&centers, k, &mut labels, &mut distances)
+            .unwrap();
+
+        let mut pruned_labels = vec![0usize; rows];
+        let mut pruned_distances = vec![0.0f32; rows];
+        pdx.assign_l2_pruned_into(&centers, k, &mut pruned_labels, &mut pruned_distances)
+            .unwrap();
+
+        assert_eq!(pruned_labels, labels);
+        for (left, right) in pruned_distances.iter().zip(distances.iter()) {
             assert!((left - right).abs() < 1.0e-5);
         }
     }

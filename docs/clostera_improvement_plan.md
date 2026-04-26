@@ -9,6 +9,7 @@ This phase benchmarks only Clostera variants on `szymon3`; FAISS and sklearn are
 ## Key Changes
 
 - Add a Rust dense-centroid clustering path: dataset remains PQ encoded, centroids are kept as `f32`, assignment uses ADC lookup tables, and centroid updates use decoded or raw vector sums instead of PQ-code voting.
+- Add a Rust dense exact KMeans backend for small-`K`, moderate-`N` raw-vector workloads. L2 assignment uses `||x||^2 + ||c||^2 - 2 x.c`, cosine uses normalized vectors plus max dot product, and center updates use thread-local reductions to avoid false sharing.
 - Add a Rust hybrid refinement path for the high-level quality mode: compressed lookup produces top-L centroid candidates, exact dense distance rescoring chooses the winner, and dense centroids are updated from raw vectors.
 - Keep `fastest=True` as the optimized compressed-only path; make the default quality path adaptive after benchmarks prove it: dense exact for small `K`, hybrid top-L for larger `K`.
 - Add implementation knobs initially as advanced and experimental: `quality_mode`, `refine_exact_top_l`, `init`, `nredo`, `early_stopping`, and `metric`.
@@ -46,6 +47,35 @@ The supplemental review changes the roadmap order:
 12. Add cosine-normalized API support first, then true spherical centroid updates and Tribase-style angle pruning.
 13. Add Extended-RaBitQ and TurboQuant codec prototypes behind auto-mode experiments.
 14. Add CoDEQ-style drift updates and nested mini-batch updates for streaming data.
+
+## Benchmarkable Chunks Added After The 5-Dataset Sweep Launch
+
+- **Dense exact lane:** default `Clusterer(k=..., quality_mode="auto")` now chooses Rust dense KMeans for in-memory raw arrays when `N`, `K`, and `D` imply a manageable exact Lloyd cost. This lane is intentionally disabled for path-like data, explicit compressed modes, `fastest=True`, and unknown `K` until dense auto-K selection is benchmarked.
+- **FlashAssign exact lane:** `CLOSTERA_FLASH_EXACT=1` enables tiled fused L2 assignment for full exact hybrid refinement (`quality+hybrid-exact+flash`).
+- **PDX pruning lane:** `CLOSTERA_PDX_EXACT=1` uses the 64-row vertical raw-vector layout; adding `CLOSTERA_PDX_PRUNE=1` enables exact early-abandon dimension pruning (`quality+hybrid-exact+pdx-prune`).
+- **Lightweight coreset lane:** `training_sample="lightweight_coreset"` uses Bachem-style sensitivity sampling with Rust weighted PQ codebook updates (`quality+adc+coreset` in the benchmark harness for in-memory arrays).
+- **PQ4 LUT calibration lane:** `CLOSTERA_PQ4_LUT_CALIBRATION=cluster` benchmarks per-centroid u8 LUT calibration for PQ4 FastScan shortlist/assignment variants.
+- **Extended-RaBitQ lane:** a native multi-bit prototype codec scaffold is present for 1/4/7-bit estimator experiments. It is intentionally not part of auto-mode until estimator quality and speed are benchmarked.
+- **Dense Hamerly lane:** `CLOSTERA_DENSE_HAMERLY=auto` or `1` enables exact Hamerly-style bound checks for dense L2. Local synthetic timing was mixed, so it remains opt-in until real datasets prove a stable win.
+- **Dense previous-label bound lane:** `clostera-dense-exact-bound` / `CLOSTERA_DENSE_EARLY_ABANDON=auto` uses last iteration's labels as exact early-abandon bounds for row-major dense L2 assignment. This is exact but branchy, so it is benchmarked separately.
+- **Allocator/cache-pressure lane:** dense and PQ training updates now choose Rayon chunk sizes from accumulator size, reducing excessive `K * D` / `Ks * Ds` thread-local allocations on large-K or high-D runs while preserving small-run parallelism.
+- **PQ4 global-score fast path:** global-calibrated u8 PQ4 FastScan now compares accumulated `u16` scores directly and only computes exact `f32` lookup distance for the winning centroid, avoiding per-cluster/per-lane float reconstruction in the hot loop.
+- **AVX-512 dense ILP lane:** explicit AVX-512 dense nearest-centroid assignment now evaluates eight centers per row tile, matching the Zen 5 / Sapphire Rapids need for higher independent accumulator count. `auto` still defaults to AVX2 until remote microbenchmarks prove AVX-512 wins.
+
+## Production Training Sample Policy
+
+The default PQ/OPQ training sample is now a deterministic uniform-random sample, not a percentage and not an evenly spaced prefix/proxy. The effective row count is:
+
+```text
+if N <= 4096: use all rows
+target = codebook_size * points_per_codeword(codebook_size) * sqrt(M / 16).clamp(1, 2)
+target *= 1.25 for OPQ
+target *= 1.25 for D >= 1024
+train_rows = round_up_to_1024(clamp(target, 4096, 65536))
+if N <= 2 * train_rows: use all rows
+```
+
+`points_per_codeword` is intentionally higher for PQ4/small codebooks because each centroid gets fewer discrete values: 512 for `Ks <= 16`, 192 for `Ks <= 64`, and 64 for larger codebooks. Huge datasets hit the cap instead of scaling by percentage; tiny datasets use dense exact KMeans or full-data PQ training. `training_sample="even"` remains available for reproducible legacy comparisons, and `training_sample="lightweight_coreset"` is the experimental quality lane.
 
 ## Benchmark Plan
 

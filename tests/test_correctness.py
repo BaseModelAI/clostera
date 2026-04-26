@@ -3,9 +3,11 @@ from __future__ import annotations
 import pickle
 
 import numpy as np
+import pytest
 from sklearn.metrics import adjusted_rand_score
 
 import clostera
+from clostera.api import _adaptive_training_sample_rows
 
 
 def synthetic_vectors(
@@ -97,7 +99,52 @@ def test_encoder_infers_num_subquantizers_from_dimension() -> None:
 
     assert encoder.num_subquantizers == 16
     assert encoder.opq_iterations == 0
+    assert encoder.training_sample == "random"
     assert codes.shape == (len(vectors), 16)
+
+
+def test_adaptive_training_sample_policy_is_bounded_not_percentage_based() -> None:
+    tiny = _adaptive_training_sample_rows(
+        row_count=2048,
+        dim=64,
+        num_subquantizers=8,
+        codebook_size=256,
+        opq_iterations=0,
+    )
+    moderate = _adaptive_training_sample_rows(
+        row_count=16_000,
+        dim=64,
+        num_subquantizers=8,
+        codebook_size=16,
+        opq_iterations=0,
+    )
+    large = _adaptive_training_sample_rows(
+        row_count=10_000_000,
+        dim=768,
+        num_subquantizers=16,
+        codebook_size=256,
+        opq_iterations=0,
+    )
+    opq_high_dim = _adaptive_training_sample_rows(
+        row_count=10_000_000,
+        dim=1536,
+        num_subquantizers=64,
+        codebook_size=256,
+        opq_iterations=3,
+    )
+    capped = _adaptive_training_sample_rows(
+        row_count=10_000_000,
+        dim=1536,
+        num_subquantizers=256,
+        codebook_size=512,
+        opq_iterations=3,
+    )
+
+    assert tiny == 2048
+    assert moderate == 16_000
+    assert large == 16_384
+    assert 16_384 < opq_high_dim <= 65_536
+    assert capped == 65_536
 
 
 def test_encoder_fit_transform_matches_fit_then_transform() -> None:
@@ -111,6 +158,33 @@ def test_encoder_fit_transform_matches_fit_then_transform() -> None:
     actual_codes = encoder.fit_transform(vectors)
 
     np.testing.assert_array_equal(expected_codes, actual_codes)
+
+
+def test_encoder_lightweight_coreset_training_is_deterministic_and_pickleable() -> None:
+    vectors, _ = synthetic_vectors(seed=21, clusters=4, points_per_cluster=160, dim=32)
+    encoder = clostera.PQEncoder(
+        num_subquantizers=8,
+        codebook_size=16,
+        iterations=6,
+        seed=21,
+        training_sample="lightweight_coreset",
+    )
+    encoder.fit(vectors, train_rows=128)
+    codes = encoder.transform(vectors[:32])
+
+    repeat = clostera.PQEncoder(
+        num_subquantizers=8,
+        codebook_size=16,
+        iterations=6,
+        seed=21,
+        training_sample="lightweight_coreset",
+    )
+    repeat.fit(vectors, train_rows=128)
+    np.testing.assert_array_equal(codes, repeat.transform(vectors[:32]))
+
+    restored = pickle.loads(pickle.dumps(encoder))
+    assert restored.training_sample == "lightweight-coreset"
+    np.testing.assert_array_equal(codes, restored.transform(vectors[:32]))
 
 
 def test_cosine_metric_normalizes_encoder_inputs_and_round_trips() -> None:
@@ -188,8 +262,25 @@ def test_clusterer_fit_transform_recovers_clusters_from_raw_vectors() -> None:
 
     ari = adjusted_rand_score(truth, predicted)
     assert ari > 0.95
-    assert isinstance(clusterer.encoder_, clostera.OPQEncoder)
-    assert isinstance(clusterer.clusterer_, clostera.OPQMeans)
+    assert isinstance(clusterer.clusterer_, clostera.DenseKMeans)
+    assert clusterer.fitted_quality_mode_ == "dense"
+    assert clusterer.dense_centers_.shape == (5, vectors.shape[1])
+    with pytest.raises(ValueError, match="does not use a PQ encoder"):
+        _ = clusterer.encoder_
+
+
+def test_dense_kmeans_backend_is_exact_predictable_and_pickleable() -> None:
+    vectors, truth = synthetic_vectors(seed=42, clusters=4, points_per_cluster=128, dim=32)
+
+    clusterer = clostera.DenseKMeans(k=4, iterations=8, seed=42, metric="sqeuclidean", nredo=2)
+    labels = clusterer.fit_predict(vectors)
+
+    assert adjusted_rand_score(truth, labels) > 0.95
+    np.testing.assert_array_equal(labels, clusterer.predict(vectors))
+    assert clusterer.cluster_centers_.shape == (4, vectors.shape[1])
+
+    restored = pickle.loads(pickle.dumps(clusterer))
+    np.testing.assert_array_equal(labels, restored.predict(vectors))
 
 
 def test_clusterer_fastest_path_remains_available() -> None:

@@ -17,9 +17,12 @@ from ._io import (
     encode_parquet,
     estimate_training_peak_bytes,
     is_path_like,
+    lightweight_coreset_sample_array,
     normalize_float32_rows,
     parquet_num_rows,
     parquet_vector_width,
+    random_sample_array_rows,
+    random_sample_parquet_rows,
     recommend_encode_batch_rows,
     sample_array_rows,
     sample_parquet_rows,
@@ -47,10 +50,10 @@ def _load_dev_extension() -> None:
 
 
 try:
-    from ._clostera import _RustPQKMeans, _RustProductQuantizer, simd_runtime as _simd_runtime
+    from ._clostera import _RustDenseKMeans, _RustPQKMeans, _RustProductQuantizer, simd_runtime as _simd_runtime
 except ModuleNotFoundError:  # pragma: no cover - exercised in editable/dev installs
     _load_dev_extension()
-    from ._clostera import _RustPQKMeans, _RustProductQuantizer, simd_runtime as _simd_runtime
+    from ._clostera import _RustDenseKMeans, _RustPQKMeans, _RustProductQuantizer, simd_runtime as _simd_runtime
 
 
 def simd_runtime() -> str:
@@ -134,6 +137,25 @@ def _validate_init(value: str) -> str:
     normalized = aliases.get(normalized, normalized)
     if normalized not in {"farthest-first", "kmeans++", "random"}:
         raise ValueError("init must be one of 'farthest_first', 'kmeans++', or 'random'")
+    return normalized
+
+
+def _validate_training_sample(value: str) -> str:
+    normalized = str(value).lower().replace("_", "-")
+    aliases = {
+        "linspace": "even",
+        "evenly-spaced": "even",
+        "deterministic": "random",
+        "rng": "random",
+        "uniform": "random",
+        "uniform-random": "random",
+        "coreset": "lightweight-coreset",
+        "lightweight": "lightweight-coreset",
+        "lightweight-coreset-sampling": "lightweight-coreset",
+    }
+    normalized = aliases.get(normalized, normalized)
+    if normalized not in {"random", "even", "lightweight-coreset"}:
+        raise ValueError("training_sample must be one of 'random', 'even', or 'lightweight_coreset'")
     return normalized
 
 
@@ -221,6 +243,43 @@ def _recommend_train_rows_for_budget(
     return min(desired_rows, max(1, available_bytes // bytes_per_row))
 
 
+def _adaptive_training_sample_rows(
+    *,
+    row_count: int,
+    dim: int,
+    num_subquantizers: int,
+    codebook_size: int,
+    opq_iterations: int,
+) -> int:
+    row_count = int(row_count)
+    if row_count <= 0:
+        raise ValueError("row_count must be positive")
+    if row_count <= 4_096:
+        return row_count
+
+    # Each sampled row trains every subspace, so sample size should scale
+    # strongly with codebook_size and only weakly with the number of subspaces.
+    # A raw percentage is unstable across 20k-row and 10M-row datasets.
+    m_factor = min(2.0, max(1.0, math.sqrt(max(1, int(num_subquantizers)) / 16.0)))
+    if codebook_size <= 16:
+        points_per_codeword = 512
+    elif codebook_size <= 64:
+        points_per_codeword = 192
+    else:
+        points_per_codeword = 64
+    target = codebook_size * points_per_codeword * m_factor
+    if opq_iterations > 0:
+        target *= 1.25
+    if dim >= 1024:
+        target *= 1.25
+
+    recommended = int(math.ceil(target / 1024.0) * 1024)
+    recommended = max(4_096, min(65_536, recommended))
+    if row_count <= recommended * 2:
+        return row_count
+    return min(row_count, recommended)
+
+
 class PQEncoder:
     def __init__(
         self,
@@ -231,6 +290,7 @@ class PQEncoder:
         seed: int = 0,
         opq_iterations: int = 0,
         metric: str = "sqeuclidean",
+        training_sample: str = "random",
     ) -> None:
         self._requested_num_subquantizers = None if num_subquantizers is None else int(num_subquantizers)
         self._resolved_num_subquantizers = self._requested_num_subquantizers
@@ -240,6 +300,7 @@ class PQEncoder:
         self._seed = int(seed)
         self._opq_iterations = int(opq_iterations)
         self._metric = _validate_metric(metric)
+        self._training_sample = _validate_training_sample(training_sample)
         self._core: _RustProductQuantizer | None = None
         self._is_fitted = False
         if self._requested_num_subquantizers is not None:
@@ -255,6 +316,7 @@ class PQEncoder:
         seed: int = 0,
         opq_iterations: int = 0,
         metric: str = "sqeuclidean",
+        training_sample: str = "random",
     ) -> "PQEncoder":
         instance = cls.__new__(cls)
         codewords_array = np.ascontiguousarray(codewords, dtype=np.float32)
@@ -267,6 +329,7 @@ class PQEncoder:
         instance._seed = int(seed)
         instance._opq_iterations = int(opq_iterations)
         instance._metric = _validate_metric(metric)
+        instance._training_sample = _validate_training_sample(training_sample)
         instance._is_fitted = True
         instance._core = _RustProductQuantizer.from_codewords(
             codewords_array,
@@ -286,12 +349,20 @@ class PQEncoder:
         train_rows: int | None = None,
         max_ram_bytes: int | None = None,
     ) -> "PQEncoder":
+        sample_weight: np.ndarray | None = None
         if is_path_like(data):
-            default_rows = max(self.codebook_size * 64, 4_096)
+            dim = parquet_vector_width(data, column=parquet_column, batch_size=min(batch_size, 1024))
+            resolved_m = self._resolved_num_subquantizers or self._requested_num_subquantizers or _infer_num_subquantizers(dim)
+            default_rows = _adaptive_training_sample_rows(
+                row_count=parquet_num_rows(data),
+                dim=dim,
+                num_subquantizers=resolved_m,
+                codebook_size=self.codebook_size,
+                opq_iterations=self.opq_iterations,
+            )
             effective_train_rows = train_rows or default_rows
             effective_batch_size = batch_size
             if max_ram_bytes is not None:
-                dim = parquet_vector_width(data, column=parquet_column, batch_size=min(batch_size, 1024))
                 if train_rows is None:
                     effective_train_rows = _recommend_train_rows_for_budget(
                         desired_rows=effective_train_rows,
@@ -323,18 +394,34 @@ class PQEncoder:
                         has_rotation=False,
                     ),
                 )
-            train_matrix = sample_parquet_rows(
-                data,
-                train_rows=effective_train_rows,
-                column=parquet_column,
-                batch_size=effective_batch_size,
-            )
+            if self._training_sample == "random":
+                train_matrix = random_sample_parquet_rows(
+                    data,
+                    train_rows=effective_train_rows,
+                    seed=self._seed,
+                    column=parquet_column,
+                    batch_size=effective_batch_size,
+                )
+            else:
+                train_matrix = sample_parquet_rows(
+                    data,
+                    train_rows=effective_train_rows,
+                    column=parquet_column,
+                    batch_size=effective_batch_size,
+                )
         else:
             matrix = np.asarray(data)
             if matrix.ndim != 2:
                 raise ValueError("expected a 2D matrix of vectors")
-            default_rows = max(self.codebook_size * 64, 4_096)
-            effective_train_rows = train_rows or (default_rows if max_ram_bytes is not None else matrix.shape[0])
+            resolved_m = self._resolved_num_subquantizers or self._requested_num_subquantizers or _infer_num_subquantizers(matrix.shape[1])
+            default_rows = _adaptive_training_sample_rows(
+                row_count=matrix.shape[0],
+                dim=matrix.shape[1],
+                num_subquantizers=resolved_m,
+                codebook_size=self.codebook_size,
+                opq_iterations=self.opq_iterations,
+            )
+            effective_train_rows = train_rows or default_rows
             effective_train_rows = min(effective_train_rows, matrix.shape[0])
             if max_ram_bytes is not None:
                 if train_rows is None:
@@ -359,11 +446,27 @@ class PQEncoder:
                     )
             if effective_train_rows == matrix.shape[0]:
                 train_matrix = as_float32_matrix(matrix)
+            elif self._training_sample == "lightweight-coreset":
+                train_matrix, sample_weight = lightweight_coreset_sample_array(
+                    matrix,
+                    train_rows=effective_train_rows,
+                    seed=self._seed,
+                )
+            elif self._training_sample == "random":
+                train_matrix = random_sample_array_rows(
+                    matrix,
+                    train_rows=effective_train_rows,
+                    seed=self._seed,
+                )
             else:
                 train_matrix = sample_array_rows(matrix, train_rows=effective_train_rows)
         train_matrix = self._prepare_vectors(train_matrix)
         self._ensure_core_for_dim(train_matrix.shape[1])
-        self._require_initialized_core().fit(train_matrix)
+        core = self._require_initialized_core()
+        if sample_weight is None:
+            core.fit(train_matrix)
+        else:
+            core.fit_weighted(train_matrix, np.ascontiguousarray(sample_weight, dtype=np.float32))
         self._is_fitted = True
         return self
 
@@ -508,6 +611,10 @@ class PQEncoder:
     def metric(self) -> str:
         return self._metric
 
+    @property
+    def training_sample(self) -> str:
+        return self._training_sample
+
     def __getstate__(self) -> dict[str, Any]:
         return {
             "codewords": self.codewords,
@@ -516,6 +623,7 @@ class PQEncoder:
             "seed": self.seed,
             "opq_iterations": self.opq_iterations,
             "metric": self.metric,
+            "training_sample": self.training_sample,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -529,6 +637,7 @@ class PQEncoder:
         self._seed = int(state["seed"])
         self._opq_iterations = int(state.get("opq_iterations", 0))
         self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
+        self._training_sample = _validate_training_sample(state.get("training_sample", "even"))
         self._is_fitted = True
         self._core = _RustProductQuantizer.from_codewords(
             codewords,
@@ -587,6 +696,7 @@ class OPQEncoder(PQEncoder):
         seed: int = 0,
         opq_iterations: int = 3,
         metric: str = "sqeuclidean",
+        training_sample: str = "random",
     ) -> None:
         super().__init__(
             num_subquantizers=num_subquantizers,
@@ -595,6 +705,7 @@ class OPQEncoder(PQEncoder):
             seed=seed,
             opq_iterations=opq_iterations,
             metric=metric,
+            training_sample=training_sample,
         )
 
     @classmethod
@@ -607,6 +718,7 @@ class OPQEncoder(PQEncoder):
         seed: int = 0,
         opq_iterations: int = 3,
         metric: str = "sqeuclidean",
+        training_sample: str = "random",
     ) -> "OPQEncoder":
         return super().from_codewords(
             codewords,
@@ -615,6 +727,7 @@ class OPQEncoder(PQEncoder):
             seed=seed,
             opq_iterations=opq_iterations,
             metric=metric,
+            training_sample=training_sample,
         )
 
 
@@ -1257,6 +1370,7 @@ class OPQMeans(PQKMeans):
         nredo: int = 1,
         early_stopping: bool = False,
         metric: str = "sqeuclidean",
+        training_sample: str = "random",
     ) -> None:
         if encoder is None:
             encoder = OPQEncoder(
@@ -1266,6 +1380,7 @@ class OPQMeans(PQKMeans):
                 seed=seed,
                 opq_iterations=opq_iterations,
                 metric=metric,
+                training_sample=training_sample,
             )
         elif encoder.opq_iterations <= 0:
             raise ValueError("OPQMeans requires an encoder trained with opq_iterations > 0")
@@ -1374,6 +1489,149 @@ class OPQMeans(PQKMeans):
         )
 
 
+class DenseKMeans:
+    def __init__(
+        self,
+        *,
+        k: int,
+        iterations: int = 20,
+        seed: int = 0,
+        verbose: bool = False,
+        init: str = "kmeans++",
+        early_stopping: bool = False,
+        metric: str = "sqeuclidean",
+        nredo: int = 1,
+    ) -> None:
+        self._k = int(k)
+        if self._k <= 0:
+            raise ValueError("k must be greater than zero")
+        self._iterations = int(iterations)
+        self._seed = int(seed)
+        self._verbose = bool(verbose)
+        self._init = _validate_init(init)
+        self._early_stopping = bool(early_stopping)
+        self._metric = _validate_metric(metric)
+        self._nredo = int(nredo)
+        if self._nredo <= 0:
+            raise ValueError("nredo must be greater than zero")
+        self._core = self._make_core(self._seed)
+
+    def _make_core(self, seed: int) -> _RustDenseKMeans:
+        return _RustDenseKMeans(
+            self._k,
+            self._iterations,
+            int(seed),
+            self._verbose,
+            self._init,
+            self._early_stopping,
+            self._metric == "cosine",
+        )
+
+    def fit(self, data: np.ndarray) -> "DenseKMeans":
+        vectors = self._prepare_vectors(data)
+        best_core: _RustDenseKMeans | None = None
+        best_objective = float("inf")
+        for redo in range(self._nredo):
+            core = self._make_core(self._seed + redo)
+            core.fit(vectors)
+            history = core.inertia_history
+            objective = float(history[-1]) if len(history) else float("inf")
+            if best_core is None or objective < best_objective:
+                best_core = core
+                best_objective = objective
+        self._core = best_core if best_core is not None else self._make_core(self._seed)
+        return self
+
+    def fit_predict(self, data: np.ndarray) -> np.ndarray:
+        self.fit(data)
+        return self.labels_
+
+    def fit_transform(self, data: np.ndarray) -> np.ndarray:
+        return self.fit_predict(data)
+
+    def predict(self, data: np.ndarray) -> np.ndarray:
+        return self._core.predict(self._prepare_vectors(data))
+
+    def transform(self, data: np.ndarray) -> np.ndarray:
+        return self.predict(data)
+
+    @property
+    def labels_(self) -> np.ndarray:
+        return self._core.labels
+
+    @property
+    def cluster_centers_(self) -> np.ndarray:
+        return self._core.cluster_centers
+
+    @property
+    def dense_centers_(self) -> np.ndarray:
+        return self.cluster_centers_
+
+    @property
+    def encoded_centers_(self) -> np.ndarray:
+        raise ValueError("DenseKMeans does not expose encoded PQ centers")
+
+    @property
+    def inertia_history_(self) -> np.ndarray:
+        return self._core.inertia_history
+
+    @property
+    def selected_k_(self) -> int:
+        return self._k
+
+    @property
+    def k_selection_(self) -> None:
+        return None
+
+    @property
+    def fitted_quality_mode_(self) -> str:
+        return "dense"
+
+    @property
+    def k(self) -> int:
+        return self._k
+
+    @property
+    def metric(self) -> str:
+        return self._metric
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {
+            "k": self._k,
+            "iterations": self._iterations,
+            "seed": self._seed,
+            "verbose": self._verbose,
+            "init": self._init,
+            "early_stopping": self._early_stopping,
+            "metric": self._metric,
+            "nredo": self._nredo,
+            "centers": self.cluster_centers_ if len(self._core.inertia_history) > 0 else None,
+            "labels": self.labels_ if len(self._core.inertia_history) > 0 else None,
+            "inertia_history": self.inertia_history_ if len(self._core.inertia_history) > 0 else None,
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__init__(
+            k=state["k"],
+            iterations=state["iterations"],
+            seed=state["seed"],
+            verbose=state["verbose"],
+            init=state.get("init", "kmeans++"),
+            early_stopping=state.get("early_stopping", False),
+            metric=state.get("metric", "sqeuclidean"),
+            nredo=state.get("nredo", 1),
+        )
+        centers = state.get("centers")
+        if centers is not None:
+            self._core.set_cluster_centers(np.ascontiguousarray(centers, dtype=np.float32))
+
+    def _prepare_vectors(self, data: np.ndarray) -> np.ndarray:
+        vectors = as_float32_matrix(data)
+        if self._metric == "cosine":
+            return normalize_float32_rows(vectors)
+        return vectors
+
+
 class Clusterer:
     def __init__(
         self,
@@ -1399,6 +1657,7 @@ class Clusterer:
         nredo: int = 1,
         early_stopping: bool = False,
         metric: str = "sqeuclidean",
+        training_sample: str = "random",
     ) -> None:
         self._requested_k = None if k is None else int(k)
         self._fastest = bool(fastest)
@@ -1426,7 +1685,8 @@ class Clusterer:
             raise ValueError("nredo must be greater than zero")
         self._early_stopping = bool(early_stopping)
         self._metric = _validate_metric(metric)
-        self._clusterer: PQKMeans | OPQMeans | None = None
+        self._training_sample = _validate_training_sample(training_sample)
+        self._clusterer: PQKMeans | OPQMeans | DenseKMeans | None = None
 
     def fit(
         self,
@@ -1437,7 +1697,10 @@ class Clusterer:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> "Clusterer":
-        self._clusterer = self._build_clusterer()
+        self._clusterer = self._build_clusterer_for_data(data, max_ram_bytes=max_ram_bytes)
+        if isinstance(self._clusterer, DenseKMeans):
+            self._clusterer.fit(np.asarray(data))
+            return self
         self._prepare_clusterer_for_fit(
             self._clusterer,
             data,
@@ -1480,7 +1743,9 @@ class Clusterer:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> np.ndarray:
-        self._clusterer = self._build_clusterer()
+        self._clusterer = self._build_clusterer_for_data(data, max_ram_bytes=max_ram_bytes)
+        if isinstance(self._clusterer, DenseKMeans):
+            return self._clusterer.fit_predict(np.asarray(data))
         self._prepare_clusterer_for_fit(
             self._clusterer,
             data,
@@ -1522,7 +1787,12 @@ class Clusterer:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> np.ndarray:
-        return self._require_clusterer().predict(
+        clusterer = self._require_clusterer()
+        if isinstance(clusterer, DenseKMeans):
+            if is_path_like(data):
+                raise ValueError("dense backend prediction expects an in-memory array")
+            return clusterer.predict(np.asarray(data))
+        return clusterer.predict(
             data,
             parquet_column=parquet_column,
             batch_size=batch_size,
@@ -1560,10 +1830,13 @@ class Clusterer:
 
     @property
     def encoder_(self) -> PQEncoder:
-        return self._require_clusterer().encoder
+        clusterer = self._require_clusterer()
+        if isinstance(clusterer, DenseKMeans):
+            raise ValueError("dense backend does not use a PQ encoder")
+        return clusterer.encoder
 
     @property
-    def clusterer_(self) -> PQKMeans | OPQMeans:
+    def clusterer_(self) -> PQKMeans | OPQMeans | DenseKMeans:
         return self._require_clusterer()
 
     @property
@@ -1598,6 +1871,7 @@ class Clusterer:
             "nredo": self._nredo,
             "early_stopping": self._early_stopping,
             "metric": self._metric,
+            "training_sample": self._training_sample,
             "clusterer": self._clusterer,
         }
 
@@ -1629,7 +1903,27 @@ class Clusterer:
         self._nredo = int(state.get("nredo", 1))
         self._early_stopping = bool(state.get("early_stopping", False))
         self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
+        self._training_sample = _validate_training_sample(state.get("training_sample", "even"))
         self._clusterer = state["clusterer"]
+
+    def _build_clusterer_for_data(
+        self,
+        data: np.ndarray | PathLike,
+        *,
+        max_ram_bytes: int | None,
+    ) -> PQKMeans | OPQMeans | DenseKMeans:
+        if self._should_use_dense_backend(data, max_ram_bytes=max_ram_bytes):
+            return DenseKMeans(
+                k=int(self._requested_k),
+                iterations=self._iterations,
+                seed=self._seed,
+                verbose=self._verbose,
+                init="kmeans++" if self._init == "farthest-first" else self._init,
+                early_stopping=self._early_stopping,
+                metric=self._metric,
+                nredo=self._nredo,
+            )
+        return self._build_clusterer()
 
     def _build_clusterer(self) -> PQKMeans | OPQMeans:
         quality_mode = "compressed" if self._fastest else self._quality_mode
@@ -1656,6 +1950,7 @@ class Clusterer:
                 nredo=self._nredo,
                 early_stopping=self._early_stopping,
                 metric=self._metric,
+                training_sample=self._training_sample,
             )
 
         encoder = PQEncoder(
@@ -1665,6 +1960,7 @@ class Clusterer:
             seed=self._seed,
             opq_iterations=0,
             metric=self._metric,
+            training_sample=self._training_sample,
         )
         return PQKMeans(
             encoder=encoder,
@@ -1685,6 +1981,33 @@ class Clusterer:
             nredo=self._nredo,
             early_stopping=self._early_stopping,
             metric=self._metric,
+        )
+
+    def _should_use_dense_backend(
+        self,
+        data: np.ndarray | PathLike,
+        *,
+        max_ram_bytes: int | None,
+    ) -> bool:
+        if self._fastest or self._requested_k is None or self._quality_mode != "auto":
+            return False
+        if max_ram_bytes is not None or is_path_like(data):
+            return False
+        array = np.asarray(data)
+        if array.ndim != 2 or np.issubdtype(array.dtype, np.integer):
+            return False
+        rows, dim = int(array.shape[0]), int(array.shape[1])
+        k = int(self._requested_k)
+        if k <= 0 or k > rows:
+            return False
+        if rows <= 4_096:
+            return True
+        per_iteration_ops = rows * k * dim
+        return (
+            rows <= 200_000
+            and k <= 64
+            and dim <= 2_048
+            and per_iteration_ops <= 750_000_000
         )
 
     def _prepare_clusterer_for_fit(
@@ -1715,7 +2038,7 @@ class Clusterer:
             max_ram_bytes=max_ram_bytes,
         )
 
-    def _require_clusterer(self) -> PQKMeans | OPQMeans:
+    def _require_clusterer(self) -> PQKMeans | OPQMeans | DenseKMeans:
         if self._clusterer is None:
             raise ValueError("clusterer is not fitted; call fit or fit_transform first")
         return self._clusterer

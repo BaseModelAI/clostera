@@ -1,5 +1,5 @@
 use _clostera::{InitMethod, PqKMeans, ProductQuantizer};
-use ndarray::{Array2, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView2};
 use rand::{SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 
@@ -56,6 +56,28 @@ fn pq_encode_decode_is_deterministic() {
     assert!(
         mse < 0.15,
         "expected compact reconstruction error, got {mse}"
+    );
+}
+
+#[test]
+fn pq_weighted_fit_matches_unweighted_with_unit_weights() {
+    let (vectors, _) = synthetic_vectors(9, 4, 40, 16);
+    let weights = Array1::<f32>::ones(vectors.nrows());
+    let mut unweighted = ProductQuantizer::new(4, 16, 5, 9, 0).unwrap();
+    let mut weighted = ProductQuantizer::new(4, 16, 5, 9, 0).unwrap();
+
+    unweighted.fit(vectors.view()).unwrap();
+    weighted
+        .fit_weighted(vectors.view(), weights.view())
+        .unwrap();
+
+    assert_eq!(
+        unweighted.codewords().unwrap(),
+        weighted.codewords().unwrap()
+    );
+    assert_eq!(
+        unweighted.encode(vectors.view()).unwrap(),
+        weighted.encode(vectors.view()).unwrap()
     );
 }
 

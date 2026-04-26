@@ -5,6 +5,7 @@ use std::{env, sync::OnceLock};
 #[derive(Clone, Copy, Debug)]
 pub enum DistanceKernel {
     Scalar,
+    Slice,
     Simd4,
     Simd8,
     Simd16,
@@ -59,7 +60,7 @@ impl DistanceKernel {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
             let preference = simd_preference();
-            if matches!(preference, SimdPreference::Auto | SimdPreference::Avx512)
+            if preference == SimdPreference::Avx512
                 && std::arch::is_x86_feature_detected!("avx512f")
             {
                 return match subdim {
@@ -68,7 +69,7 @@ impl DistanceKernel {
                     64 => Self::Avx512_64,
                     8 if std::arch::is_x86_feature_detected!("avx2") => Self::Simd8,
                     4 if std::arch::is_x86_feature_detected!("sse") => Self::Simd4,
-                    _ => Self::Scalar,
+                    _ => Self::Slice,
                 };
             }
             if matches!(
@@ -85,7 +86,7 @@ impl DistanceKernel {
                         if std::arch::is_x86_feature_detected!("sse") && subdim == 4 {
                             Self::Simd4
                         } else {
-                            Self::Scalar
+                            Self::Slice
                         }
                     }
                 };
@@ -93,6 +94,7 @@ impl DistanceKernel {
             if std::arch::is_x86_feature_detected!("sse") && subdim == 4 {
                 return Self::Simd4;
             }
+            return Self::Slice;
         }
 
         #[cfg(target_arch = "aarch64")]
@@ -107,14 +109,14 @@ impl DistanceKernel {
                     16 => Self::Simd16,
                     32 => Self::Simd32,
                     64 => Self::Simd64,
-                    _ => Self::Scalar,
+                    _ => Self::Slice,
                 }
             } else {
                 Self::Scalar
             }
         }
 
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86", target_arch = "x86_64")))]
         Self::Scalar
     }
 
@@ -122,6 +124,7 @@ impl DistanceKernel {
     pub fn distance(self, left: &[f32], right: &[f32]) -> f32 {
         match self {
             Self::Scalar => scalar_distance(left, right),
+            Self::Slice => l2_distance_any(left, right),
             Self::Simd4 => simd4_distance(left, right),
             Self::Simd8 => simd8_distance(left, right),
             Self::Simd16 => simd16_distance(left, right),
@@ -159,7 +162,7 @@ fn selected_slice_kernel() -> SliceKernel {
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if matches!(preference, SimdPreference::Auto | SimdPreference::Avx512)
+            if preference == SimdPreference::Avx512
                 && std::arch::is_x86_feature_detected!("avx512f")
             {
                 return SliceKernel::Avx512;
@@ -242,6 +245,50 @@ pub fn argmin_f32(values: &[f32]) -> (usize, f32) {
 }
 
 #[inline]
+pub fn l2_distance_any(left: &[f32], right: &[f32]) -> f32 {
+    debug_assert_eq!(left.len(), right.len());
+    match selected_slice_kernel() {
+        SliceKernel::Scalar => scalar_distance(left, right),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx2 => unsafe { l2_distance_avx2(left, right) },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe { l2_distance_avx512(left, right) },
+        #[cfg(target_arch = "aarch64")]
+        SliceKernel::Neon => unsafe { l2_distance_neon(left, right) },
+    }
+}
+
+#[inline]
+pub fn nearest_l2_center_any(row: &[f32], centers: &[f32], k: usize, dim: usize) -> (usize, f32) {
+    debug_assert_eq!(row.len(), dim);
+    debug_assert_eq!(centers.len(), k * dim);
+    match selected_slice_kernel() {
+        SliceKernel::Scalar => nearest_l2_center_scalar(row, centers, k, dim),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx2 => unsafe { nearest_l2_center_avx2(row, centers, k, dim) },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe { nearest_l2_center_avx512(row, centers, k, dim) },
+        #[cfg(target_arch = "aarch64")]
+        SliceKernel::Neon => unsafe { nearest_l2_center_neon(row, centers, k, dim) },
+    }
+}
+
+#[inline]
+pub fn nearest_dot_center_any(row: &[f32], centers: &[f32], k: usize, dim: usize) -> (usize, f32) {
+    debug_assert_eq!(row.len(), dim);
+    debug_assert_eq!(centers.len(), k * dim);
+    match selected_slice_kernel() {
+        SliceKernel::Scalar => nearest_dot_center_scalar(row, centers, k, dim),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx2 => unsafe { nearest_dot_center_avx2(row, centers, k, dim) },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        SliceKernel::Avx512 => unsafe { nearest_dot_center_avx512(row, centers, k, dim) },
+        #[cfg(target_arch = "aarch64")]
+        SliceKernel::Neon => unsafe { nearest_dot_center_neon(row, centers, k, dim) },
+    }
+}
+
+#[inline]
 pub fn select_lookup_min(
     code_row: &[u8],
     lookup_tables: &[f32],
@@ -274,6 +321,871 @@ fn scalar_distance(left: &[f32], right: &[f32]) -> f32 {
             diff * diff
         })
         .sum()
+}
+
+#[inline]
+fn nearest_l2_center_scalar(row: &[f32], centers: &[f32], k: usize, dim: usize) -> (usize, f32) {
+    let mut best_label = 0usize;
+    let mut best_distance = f32::INFINITY;
+    let mut base = 0usize;
+    while base + 4 <= k {
+        let mut acc0 = 0.0f32;
+        let mut acc1 = 0.0f32;
+        let mut acc2 = 0.0f32;
+        let mut acc3 = 0.0f32;
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for d in 0..dim {
+            let value = row[d];
+            let diff0 = value - centers[center0 + d];
+            let diff1 = value - centers[center1 + d];
+            let diff2 = value - centers[center2 + d];
+            let diff3 = value - centers[center3 + d];
+            acc0 += diff0 * diff0;
+            acc1 += diff1 * diff1;
+            acc2 += diff2 * diff2;
+            acc3 += diff3 * diff3;
+        }
+        if acc0 < best_distance {
+            best_distance = acc0;
+            best_label = base;
+        }
+        if acc1 < best_distance {
+            best_distance = acc1;
+            best_label = base + 1;
+        }
+        if acc2 < best_distance {
+            best_distance = acc2;
+            best_label = base + 2;
+        }
+        if acc3 < best_distance {
+            best_distance = acc3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let distance = scalar_distance(row, &centers[offset..offset + dim]);
+        if distance < best_distance {
+            best_distance = distance;
+            best_label = center;
+        }
+    }
+    (best_label, best_distance)
+}
+
+#[inline]
+fn scalar_dot(left: &[f32], right: &[f32]) -> f32 {
+    left.iter()
+        .zip(right.iter())
+        .map(|(lhs, rhs)| lhs * rhs)
+        .sum()
+}
+
+#[inline]
+fn nearest_dot_center_scalar(row: &[f32], centers: &[f32], k: usize, dim: usize) -> (usize, f32) {
+    let mut best_label = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+    let mut base = 0usize;
+    while base + 4 <= k {
+        let mut acc0 = 0.0f32;
+        let mut acc1 = 0.0f32;
+        let mut acc2 = 0.0f32;
+        let mut acc3 = 0.0f32;
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for d in 0..dim {
+            let value = row[d];
+            acc0 += value * centers[center0 + d];
+            acc1 += value * centers[center1 + d];
+            acc2 += value * centers[center2 + d];
+            acc3 += value * centers[center3 + d];
+        }
+        if acc0 > best_score {
+            best_score = acc0;
+            best_label = base;
+        }
+        if acc1 > best_score {
+            best_score = acc1;
+            best_label = base + 1;
+        }
+        if acc2 > best_score {
+            best_score = acc2;
+            best_label = base + 2;
+        }
+        if acc3 > best_score {
+            best_score = acc3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let score = scalar_dot(row, &centers[offset..offset + dim]);
+        if score > best_score {
+            best_score = score;
+            best_label = center;
+        }
+    }
+    (best_label, best_score)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn l2_distance_avx2(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+
+    let mut acc = _mm256_setzero_ps();
+    let chunks = left.len() / 8;
+    for idx in 0..chunks {
+        let offset = idx * 8;
+        let lhs = _mm256_loadu_ps(left.as_ptr().add(offset));
+        let rhs = _mm256_loadu_ps(right.as_ptr().add(offset));
+        let diff = _mm256_sub_ps(lhs, rhs);
+        acc = _mm256_add_ps(acc, _mm256_mul_ps(diff, diff));
+    }
+    let mut lanes = [0.0f32; 8];
+    _mm256_storeu_ps(lanes.as_mut_ptr(), acc);
+    let mut total = lanes.iter().sum::<f32>();
+    for idx in chunks * 8..left.len() {
+        let diff = left[idx] - right[idx];
+        total += diff * diff;
+    }
+    total
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn dot_avx2(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+
+    let mut acc = _mm256_setzero_ps();
+    let chunks = left.len() / 8;
+    for idx in 0..chunks {
+        let offset = idx * 8;
+        let lhs = _mm256_loadu_ps(left.as_ptr().add(offset));
+        let rhs = _mm256_loadu_ps(right.as_ptr().add(offset));
+        acc = _mm256_add_ps(acc, _mm256_mul_ps(lhs, rhs));
+    }
+    let mut total = reduce_sum_256(acc);
+    for idx in chunks * 8..left.len() {
+        total += left[idx] * right[idx];
+    }
+    total
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn nearest_dot_center_avx2(
+    row: &[f32],
+    centers: &[f32],
+    k: usize,
+    dim: usize,
+) -> (usize, f32) {
+    use std::arch::x86_64::*;
+
+    let mut best_label = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+    let vectorized = dim / 8 * 8;
+    let mut base = 0usize;
+    while base + 4 <= k {
+        let mut acc0 = _mm256_setzero_ps();
+        let mut acc1 = _mm256_setzero_ps();
+        let mut acc2 = _mm256_setzero_ps();
+        let mut acc3 = _mm256_setzero_ps();
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for offset in (0..vectorized).step_by(8) {
+            let value = _mm256_loadu_ps(row.as_ptr().add(offset));
+            let c0 = _mm256_loadu_ps(centers.as_ptr().add(center0 + offset));
+            let c1 = _mm256_loadu_ps(centers.as_ptr().add(center1 + offset));
+            let c2 = _mm256_loadu_ps(centers.as_ptr().add(center2 + offset));
+            let c3 = _mm256_loadu_ps(centers.as_ptr().add(center3 + offset));
+            acc0 = _mm256_add_ps(acc0, _mm256_mul_ps(value, c0));
+            acc1 = _mm256_add_ps(acc1, _mm256_mul_ps(value, c1));
+            acc2 = _mm256_add_ps(acc2, _mm256_mul_ps(value, c2));
+            acc3 = _mm256_add_ps(acc3, _mm256_mul_ps(value, c3));
+        }
+        let mut score0 = reduce_sum_256(acc0);
+        let mut score1 = reduce_sum_256(acc1);
+        let mut score2 = reduce_sum_256(acc2);
+        let mut score3 = reduce_sum_256(acc3);
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            score0 += value * *centers.get_unchecked(center0 + d);
+            score1 += value * *centers.get_unchecked(center1 + d);
+            score2 += value * *centers.get_unchecked(center2 + d);
+            score3 += value * *centers.get_unchecked(center3 + d);
+        }
+        if score0 > best_score {
+            best_score = score0;
+            best_label = base;
+        }
+        if score1 > best_score {
+            best_score = score1;
+            best_label = base + 1;
+        }
+        if score2 > best_score {
+            best_score = score2;
+            best_label = base + 2;
+        }
+        if score3 > best_score {
+            best_score = score3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let score = dot_avx2(row, &centers[offset..offset + dim]);
+        if score > best_score {
+            best_score = score;
+            best_label = center;
+        }
+    }
+    (best_label, best_score)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn nearest_l2_center_avx2(
+    row: &[f32],
+    centers: &[f32],
+    k: usize,
+    dim: usize,
+) -> (usize, f32) {
+    use std::arch::x86_64::*;
+
+    let mut best_label = 0usize;
+    let mut best_distance = f32::INFINITY;
+    let vectorized = dim / 8 * 8;
+    let mut base = 0usize;
+    while base + 4 <= k {
+        let mut acc0 = _mm256_setzero_ps();
+        let mut acc1 = _mm256_setzero_ps();
+        let mut acc2 = _mm256_setzero_ps();
+        let mut acc3 = _mm256_setzero_ps();
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for offset in (0..vectorized).step_by(8) {
+            let value = _mm256_loadu_ps(row.as_ptr().add(offset));
+            let c0 = _mm256_loadu_ps(centers.as_ptr().add(center0 + offset));
+            let c1 = _mm256_loadu_ps(centers.as_ptr().add(center1 + offset));
+            let c2 = _mm256_loadu_ps(centers.as_ptr().add(center2 + offset));
+            let c3 = _mm256_loadu_ps(centers.as_ptr().add(center3 + offset));
+            let d0 = _mm256_sub_ps(value, c0);
+            let d1 = _mm256_sub_ps(value, c1);
+            let d2 = _mm256_sub_ps(value, c2);
+            let d3 = _mm256_sub_ps(value, c3);
+            acc0 = _mm256_add_ps(acc0, _mm256_mul_ps(d0, d0));
+            acc1 = _mm256_add_ps(acc1, _mm256_mul_ps(d1, d1));
+            acc2 = _mm256_add_ps(acc2, _mm256_mul_ps(d2, d2));
+            acc3 = _mm256_add_ps(acc3, _mm256_mul_ps(d3, d3));
+        }
+        let mut dist0 = reduce_sum_256(acc0);
+        let mut dist1 = reduce_sum_256(acc1);
+        let mut dist2 = reduce_sum_256(acc2);
+        let mut dist3 = reduce_sum_256(acc3);
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            let diff0 = value - *centers.get_unchecked(center0 + d);
+            let diff1 = value - *centers.get_unchecked(center1 + d);
+            let diff2 = value - *centers.get_unchecked(center2 + d);
+            let diff3 = value - *centers.get_unchecked(center3 + d);
+            dist0 += diff0 * diff0;
+            dist1 += diff1 * diff1;
+            dist2 += diff2 * diff2;
+            dist3 += diff3 * diff3;
+        }
+        if dist0 < best_distance {
+            best_distance = dist0;
+            best_label = base;
+        }
+        if dist1 < best_distance {
+            best_distance = dist1;
+            best_label = base + 1;
+        }
+        if dist2 < best_distance {
+            best_distance = dist2;
+            best_label = base + 2;
+        }
+        if dist3 < best_distance {
+            best_distance = dist3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let distance = l2_distance_avx2(row, &centers[offset..offset + dim]);
+        if distance < best_distance {
+            best_distance = distance;
+            best_label = center;
+        }
+    }
+    (best_label, best_distance)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn l2_distance_avx512(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+
+    let mut acc = _mm512_setzero_ps();
+    let chunks = left.len() / 16;
+    for idx in 0..chunks {
+        let offset = idx * 16;
+        let lhs = _mm512_loadu_ps(left.as_ptr().add(offset));
+        let rhs = _mm512_loadu_ps(right.as_ptr().add(offset));
+        let diff = _mm512_sub_ps(lhs, rhs);
+        acc = _mm512_add_ps(acc, _mm512_mul_ps(diff, diff));
+    }
+    let mut lanes = [0.0f32; 16];
+    _mm512_storeu_ps(lanes.as_mut_ptr(), acc);
+    let mut total = lanes.iter().sum::<f32>();
+    for idx in chunks * 16..left.len() {
+        let diff = left[idx] - right[idx];
+        total += diff * diff;
+    }
+    total
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn dot_avx512(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+
+    let mut acc = _mm512_setzero_ps();
+    let chunks = left.len() / 16;
+    for idx in 0..chunks {
+        let offset = idx * 16;
+        let lhs = _mm512_loadu_ps(left.as_ptr().add(offset));
+        let rhs = _mm512_loadu_ps(right.as_ptr().add(offset));
+        acc = _mm512_add_ps(acc, _mm512_mul_ps(lhs, rhs));
+    }
+    let mut total = reduce_sum_512(acc);
+    for idx in chunks * 16..left.len() {
+        total += left[idx] * right[idx];
+    }
+    total
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn nearest_dot_center_avx512(
+    row: &[f32],
+    centers: &[f32],
+    k: usize,
+    dim: usize,
+) -> (usize, f32) {
+    use std::arch::x86_64::*;
+
+    let mut best_label = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+    let vectorized = dim / 16 * 16;
+    let mut base = 0usize;
+    while base + 8 <= k {
+        let mut acc0 = _mm512_setzero_ps();
+        let mut acc1 = _mm512_setzero_ps();
+        let mut acc2 = _mm512_setzero_ps();
+        let mut acc3 = _mm512_setzero_ps();
+        let mut acc4 = _mm512_setzero_ps();
+        let mut acc5 = _mm512_setzero_ps();
+        let mut acc6 = _mm512_setzero_ps();
+        let mut acc7 = _mm512_setzero_ps();
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        let center4 = center3 + dim;
+        let center5 = center4 + dim;
+        let center6 = center5 + dim;
+        let center7 = center6 + dim;
+        for offset in (0..vectorized).step_by(16) {
+            let value = _mm512_loadu_ps(row.as_ptr().add(offset));
+            let c0 = _mm512_loadu_ps(centers.as_ptr().add(center0 + offset));
+            let c1 = _mm512_loadu_ps(centers.as_ptr().add(center1 + offset));
+            let c2 = _mm512_loadu_ps(centers.as_ptr().add(center2 + offset));
+            let c3 = _mm512_loadu_ps(centers.as_ptr().add(center3 + offset));
+            let c4 = _mm512_loadu_ps(centers.as_ptr().add(center4 + offset));
+            let c5 = _mm512_loadu_ps(centers.as_ptr().add(center5 + offset));
+            let c6 = _mm512_loadu_ps(centers.as_ptr().add(center6 + offset));
+            let c7 = _mm512_loadu_ps(centers.as_ptr().add(center7 + offset));
+            acc0 = _mm512_add_ps(acc0, _mm512_mul_ps(value, c0));
+            acc1 = _mm512_add_ps(acc1, _mm512_mul_ps(value, c1));
+            acc2 = _mm512_add_ps(acc2, _mm512_mul_ps(value, c2));
+            acc3 = _mm512_add_ps(acc3, _mm512_mul_ps(value, c3));
+            acc4 = _mm512_add_ps(acc4, _mm512_mul_ps(value, c4));
+            acc5 = _mm512_add_ps(acc5, _mm512_mul_ps(value, c5));
+            acc6 = _mm512_add_ps(acc6, _mm512_mul_ps(value, c6));
+            acc7 = _mm512_add_ps(acc7, _mm512_mul_ps(value, c7));
+        }
+        let mut score0 = reduce_sum_512(acc0);
+        let mut score1 = reduce_sum_512(acc1);
+        let mut score2 = reduce_sum_512(acc2);
+        let mut score3 = reduce_sum_512(acc3);
+        let mut score4 = reduce_sum_512(acc4);
+        let mut score5 = reduce_sum_512(acc5);
+        let mut score6 = reduce_sum_512(acc6);
+        let mut score7 = reduce_sum_512(acc7);
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            score0 += value * *centers.get_unchecked(center0 + d);
+            score1 += value * *centers.get_unchecked(center1 + d);
+            score2 += value * *centers.get_unchecked(center2 + d);
+            score3 += value * *centers.get_unchecked(center3 + d);
+            score4 += value * *centers.get_unchecked(center4 + d);
+            score5 += value * *centers.get_unchecked(center5 + d);
+            score6 += value * *centers.get_unchecked(center6 + d);
+            score7 += value * *centers.get_unchecked(center7 + d);
+        }
+        if score0 > best_score {
+            best_score = score0;
+            best_label = base;
+        }
+        if score1 > best_score {
+            best_score = score1;
+            best_label = base + 1;
+        }
+        if score2 > best_score {
+            best_score = score2;
+            best_label = base + 2;
+        }
+        if score3 > best_score {
+            best_score = score3;
+            best_label = base + 3;
+        }
+        if score4 > best_score {
+            best_score = score4;
+            best_label = base + 4;
+        }
+        if score5 > best_score {
+            best_score = score5;
+            best_label = base + 5;
+        }
+        if score6 > best_score {
+            best_score = score6;
+            best_label = base + 6;
+        }
+        if score7 > best_score {
+            best_score = score7;
+            best_label = base + 7;
+        }
+        base += 8;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let score = dot_avx512(row, &centers[offset..offset + dim]);
+        if score > best_score {
+            best_score = score;
+            best_label = center;
+        }
+    }
+    (best_label, best_score)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+unsafe fn nearest_l2_center_avx512(
+    row: &[f32],
+    centers: &[f32],
+    k: usize,
+    dim: usize,
+) -> (usize, f32) {
+    use std::arch::x86_64::*;
+
+    let mut best_label = 0usize;
+    let mut best_distance = f32::INFINITY;
+    let vectorized = dim / 16 * 16;
+    let mut base = 0usize;
+    while base + 8 <= k {
+        let mut acc0 = _mm512_setzero_ps();
+        let mut acc1 = _mm512_setzero_ps();
+        let mut acc2 = _mm512_setzero_ps();
+        let mut acc3 = _mm512_setzero_ps();
+        let mut acc4 = _mm512_setzero_ps();
+        let mut acc5 = _mm512_setzero_ps();
+        let mut acc6 = _mm512_setzero_ps();
+        let mut acc7 = _mm512_setzero_ps();
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        let center4 = center3 + dim;
+        let center5 = center4 + dim;
+        let center6 = center5 + dim;
+        let center7 = center6 + dim;
+        for offset in (0..vectorized).step_by(16) {
+            let value = _mm512_loadu_ps(row.as_ptr().add(offset));
+            let c0 = _mm512_loadu_ps(centers.as_ptr().add(center0 + offset));
+            let c1 = _mm512_loadu_ps(centers.as_ptr().add(center1 + offset));
+            let c2 = _mm512_loadu_ps(centers.as_ptr().add(center2 + offset));
+            let c3 = _mm512_loadu_ps(centers.as_ptr().add(center3 + offset));
+            let c4 = _mm512_loadu_ps(centers.as_ptr().add(center4 + offset));
+            let c5 = _mm512_loadu_ps(centers.as_ptr().add(center5 + offset));
+            let c6 = _mm512_loadu_ps(centers.as_ptr().add(center6 + offset));
+            let c7 = _mm512_loadu_ps(centers.as_ptr().add(center7 + offset));
+            let d0 = _mm512_sub_ps(value, c0);
+            let d1 = _mm512_sub_ps(value, c1);
+            let d2 = _mm512_sub_ps(value, c2);
+            let d3 = _mm512_sub_ps(value, c3);
+            let d4 = _mm512_sub_ps(value, c4);
+            let d5 = _mm512_sub_ps(value, c5);
+            let d6 = _mm512_sub_ps(value, c6);
+            let d7 = _mm512_sub_ps(value, c7);
+            acc0 = _mm512_add_ps(acc0, _mm512_mul_ps(d0, d0));
+            acc1 = _mm512_add_ps(acc1, _mm512_mul_ps(d1, d1));
+            acc2 = _mm512_add_ps(acc2, _mm512_mul_ps(d2, d2));
+            acc3 = _mm512_add_ps(acc3, _mm512_mul_ps(d3, d3));
+            acc4 = _mm512_add_ps(acc4, _mm512_mul_ps(d4, d4));
+            acc5 = _mm512_add_ps(acc5, _mm512_mul_ps(d5, d5));
+            acc6 = _mm512_add_ps(acc6, _mm512_mul_ps(d6, d6));
+            acc7 = _mm512_add_ps(acc7, _mm512_mul_ps(d7, d7));
+        }
+        let mut dist0 = reduce_sum_512(acc0);
+        let mut dist1 = reduce_sum_512(acc1);
+        let mut dist2 = reduce_sum_512(acc2);
+        let mut dist3 = reduce_sum_512(acc3);
+        let mut dist4 = reduce_sum_512(acc4);
+        let mut dist5 = reduce_sum_512(acc5);
+        let mut dist6 = reduce_sum_512(acc6);
+        let mut dist7 = reduce_sum_512(acc7);
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            let diff0 = value - *centers.get_unchecked(center0 + d);
+            let diff1 = value - *centers.get_unchecked(center1 + d);
+            let diff2 = value - *centers.get_unchecked(center2 + d);
+            let diff3 = value - *centers.get_unchecked(center3 + d);
+            let diff4 = value - *centers.get_unchecked(center4 + d);
+            let diff5 = value - *centers.get_unchecked(center5 + d);
+            let diff6 = value - *centers.get_unchecked(center6 + d);
+            let diff7 = value - *centers.get_unchecked(center7 + d);
+            dist0 += diff0 * diff0;
+            dist1 += diff1 * diff1;
+            dist2 += diff2 * diff2;
+            dist3 += diff3 * diff3;
+            dist4 += diff4 * diff4;
+            dist5 += diff5 * diff5;
+            dist6 += diff6 * diff6;
+            dist7 += diff7 * diff7;
+        }
+        if dist0 < best_distance {
+            best_distance = dist0;
+            best_label = base;
+        }
+        if dist1 < best_distance {
+            best_distance = dist1;
+            best_label = base + 1;
+        }
+        if dist2 < best_distance {
+            best_distance = dist2;
+            best_label = base + 2;
+        }
+        if dist3 < best_distance {
+            best_distance = dist3;
+            best_label = base + 3;
+        }
+        if dist4 < best_distance {
+            best_distance = dist4;
+            best_label = base + 4;
+        }
+        if dist5 < best_distance {
+            best_distance = dist5;
+            best_label = base + 5;
+        }
+        if dist6 < best_distance {
+            best_distance = dist6;
+            best_label = base + 6;
+        }
+        if dist7 < best_distance {
+            best_distance = dist7;
+            best_label = base + 7;
+        }
+        base += 8;
+    }
+    while base + 4 <= k {
+        let mut acc0 = _mm512_setzero_ps();
+        let mut acc1 = _mm512_setzero_ps();
+        let mut acc2 = _mm512_setzero_ps();
+        let mut acc3 = _mm512_setzero_ps();
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for offset in (0..vectorized).step_by(16) {
+            let value = _mm512_loadu_ps(row.as_ptr().add(offset));
+            let c0 = _mm512_loadu_ps(centers.as_ptr().add(center0 + offset));
+            let c1 = _mm512_loadu_ps(centers.as_ptr().add(center1 + offset));
+            let c2 = _mm512_loadu_ps(centers.as_ptr().add(center2 + offset));
+            let c3 = _mm512_loadu_ps(centers.as_ptr().add(center3 + offset));
+            let d0 = _mm512_sub_ps(value, c0);
+            let d1 = _mm512_sub_ps(value, c1);
+            let d2 = _mm512_sub_ps(value, c2);
+            let d3 = _mm512_sub_ps(value, c3);
+            acc0 = _mm512_add_ps(acc0, _mm512_mul_ps(d0, d0));
+            acc1 = _mm512_add_ps(acc1, _mm512_mul_ps(d1, d1));
+            acc2 = _mm512_add_ps(acc2, _mm512_mul_ps(d2, d2));
+            acc3 = _mm512_add_ps(acc3, _mm512_mul_ps(d3, d3));
+        }
+        let mut dist0 = reduce_sum_512(acc0);
+        let mut dist1 = reduce_sum_512(acc1);
+        let mut dist2 = reduce_sum_512(acc2);
+        let mut dist3 = reduce_sum_512(acc3);
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            let diff0 = value - *centers.get_unchecked(center0 + d);
+            let diff1 = value - *centers.get_unchecked(center1 + d);
+            let diff2 = value - *centers.get_unchecked(center2 + d);
+            let diff3 = value - *centers.get_unchecked(center3 + d);
+            dist0 += diff0 * diff0;
+            dist1 += diff1 * diff1;
+            dist2 += diff2 * diff2;
+            dist3 += diff3 * diff3;
+        }
+        if dist0 < best_distance {
+            best_distance = dist0;
+            best_label = base;
+        }
+        if dist1 < best_distance {
+            best_distance = dist1;
+            best_label = base + 1;
+        }
+        if dist2 < best_distance {
+            best_distance = dist2;
+            best_label = base + 2;
+        }
+        if dist3 < best_distance {
+            best_distance = dist3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let distance = l2_distance_avx512(row, &centers[offset..offset + dim]);
+        if distance < best_distance {
+            best_distance = distance;
+            best_label = center;
+        }
+    }
+    (best_label, best_distance)
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn l2_distance_neon(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::aarch64::*;
+
+    let mut acc = vdupq_n_f32(0.0);
+    let chunks = left.len() / 4;
+    for idx in 0..chunks {
+        let offset = idx * 4;
+        let lhs = vld1q_f32(left.as_ptr().add(offset));
+        let rhs = vld1q_f32(right.as_ptr().add(offset));
+        let diff = vsubq_f32(lhs, rhs);
+        acc = vmlaq_f32(acc, diff, diff);
+    }
+    let mut lanes = [0.0f32; 4];
+    vst1q_f32(lanes.as_mut_ptr(), acc);
+    let mut total = lanes.iter().sum::<f32>();
+    for idx in chunks * 4..left.len() {
+        let diff = left[idx] - right[idx];
+        total += diff * diff;
+    }
+    total
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn dot_neon(left: &[f32], right: &[f32]) -> f32 {
+    use std::arch::aarch64::*;
+
+    let mut acc = vdupq_n_f32(0.0);
+    let chunks = left.len() / 4;
+    for idx in 0..chunks {
+        let offset = idx * 4;
+        let lhs = vld1q_f32(left.as_ptr().add(offset));
+        let rhs = vld1q_f32(right.as_ptr().add(offset));
+        acc = vmlaq_f32(acc, lhs, rhs);
+    }
+    let mut lanes = [0.0f32; 4];
+    vst1q_f32(lanes.as_mut_ptr(), acc);
+    let mut total = lanes.iter().sum::<f32>();
+    for idx in chunks * 4..left.len() {
+        total += left[idx] * right[idx];
+    }
+    total
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn nearest_dot_center_neon(
+    row: &[f32],
+    centers: &[f32],
+    k: usize,
+    dim: usize,
+) -> (usize, f32) {
+    use std::arch::aarch64::*;
+
+    let mut best_label = 0usize;
+    let mut best_score = f32::NEG_INFINITY;
+    let vectorized = dim / 4 * 4;
+    let mut base = 0usize;
+    while base + 4 <= k {
+        let mut acc0 = vdupq_n_f32(0.0);
+        let mut acc1 = vdupq_n_f32(0.0);
+        let mut acc2 = vdupq_n_f32(0.0);
+        let mut acc3 = vdupq_n_f32(0.0);
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for offset in (0..vectorized).step_by(4) {
+            let value = vld1q_f32(row.as_ptr().add(offset));
+            let c0 = vld1q_f32(centers.as_ptr().add(center0 + offset));
+            let c1 = vld1q_f32(centers.as_ptr().add(center1 + offset));
+            let c2 = vld1q_f32(centers.as_ptr().add(center2 + offset));
+            let c3 = vld1q_f32(centers.as_ptr().add(center3 + offset));
+            acc0 = vmlaq_f32(acc0, value, c0);
+            acc1 = vmlaq_f32(acc1, value, c1);
+            acc2 = vmlaq_f32(acc2, value, c2);
+            acc3 = vmlaq_f32(acc3, value, c3);
+        }
+        let mut lanes = [0.0f32; 4];
+        vst1q_f32(lanes.as_mut_ptr(), acc0);
+        let mut score0 = lanes.iter().sum::<f32>();
+        vst1q_f32(lanes.as_mut_ptr(), acc1);
+        let mut score1 = lanes.iter().sum::<f32>();
+        vst1q_f32(lanes.as_mut_ptr(), acc2);
+        let mut score2 = lanes.iter().sum::<f32>();
+        vst1q_f32(lanes.as_mut_ptr(), acc3);
+        let mut score3 = lanes.iter().sum::<f32>();
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            score0 += value * *centers.get_unchecked(center0 + d);
+            score1 += value * *centers.get_unchecked(center1 + d);
+            score2 += value * *centers.get_unchecked(center2 + d);
+            score3 += value * *centers.get_unchecked(center3 + d);
+        }
+        if score0 > best_score {
+            best_score = score0;
+            best_label = base;
+        }
+        if score1 > best_score {
+            best_score = score1;
+            best_label = base + 1;
+        }
+        if score2 > best_score {
+            best_score = score2;
+            best_label = base + 2;
+        }
+        if score3 > best_score {
+            best_score = score3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let score = dot_neon(row, &centers[offset..offset + dim]);
+        if score > best_score {
+            best_score = score;
+            best_label = center;
+        }
+    }
+    (best_label, best_score)
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn nearest_l2_center_neon(
+    row: &[f32],
+    centers: &[f32],
+    k: usize,
+    dim: usize,
+) -> (usize, f32) {
+    use std::arch::aarch64::*;
+
+    let mut best_label = 0usize;
+    let mut best_distance = f32::INFINITY;
+    let vectorized = dim / 4 * 4;
+    let mut base = 0usize;
+    while base + 4 <= k {
+        let mut acc0 = vdupq_n_f32(0.0);
+        let mut acc1 = vdupq_n_f32(0.0);
+        let mut acc2 = vdupq_n_f32(0.0);
+        let mut acc3 = vdupq_n_f32(0.0);
+        let center0 = base * dim;
+        let center1 = center0 + dim;
+        let center2 = center1 + dim;
+        let center3 = center2 + dim;
+        for offset in (0..vectorized).step_by(4) {
+            let value = vld1q_f32(row.as_ptr().add(offset));
+            let c0 = vld1q_f32(centers.as_ptr().add(center0 + offset));
+            let c1 = vld1q_f32(centers.as_ptr().add(center1 + offset));
+            let c2 = vld1q_f32(centers.as_ptr().add(center2 + offset));
+            let c3 = vld1q_f32(centers.as_ptr().add(center3 + offset));
+            let d0 = vsubq_f32(value, c0);
+            let d1 = vsubq_f32(value, c1);
+            let d2 = vsubq_f32(value, c2);
+            let d3 = vsubq_f32(value, c3);
+            acc0 = vmlaq_f32(acc0, d0, d0);
+            acc1 = vmlaq_f32(acc1, d1, d1);
+            acc2 = vmlaq_f32(acc2, d2, d2);
+            acc3 = vmlaq_f32(acc3, d3, d3);
+        }
+        let mut lanes = [0.0f32; 4];
+        vst1q_f32(lanes.as_mut_ptr(), acc0);
+        let mut dist0 = lanes.iter().sum::<f32>();
+        vst1q_f32(lanes.as_mut_ptr(), acc1);
+        let mut dist1 = lanes.iter().sum::<f32>();
+        vst1q_f32(lanes.as_mut_ptr(), acc2);
+        let mut dist2 = lanes.iter().sum::<f32>();
+        vst1q_f32(lanes.as_mut_ptr(), acc3);
+        let mut dist3 = lanes.iter().sum::<f32>();
+        for d in vectorized..dim {
+            let value = *row.get_unchecked(d);
+            let diff0 = value - *centers.get_unchecked(center0 + d);
+            let diff1 = value - *centers.get_unchecked(center1 + d);
+            let diff2 = value - *centers.get_unchecked(center2 + d);
+            let diff3 = value - *centers.get_unchecked(center3 + d);
+            dist0 += diff0 * diff0;
+            dist1 += diff1 * diff1;
+            dist2 += diff2 * diff2;
+            dist3 += diff3 * diff3;
+        }
+        if dist0 < best_distance {
+            best_distance = dist0;
+            best_label = base;
+        }
+        if dist1 < best_distance {
+            best_distance = dist1;
+            best_label = base + 1;
+        }
+        if dist2 < best_distance {
+            best_distance = dist2;
+            best_label = base + 2;
+        }
+        if dist3 < best_distance {
+            best_distance = dist3;
+            best_label = base + 3;
+        }
+        base += 4;
+    }
+    for center in base..k {
+        let offset = center * dim;
+        let distance = l2_distance_neon(row, &centers[offset..offset + dim]);
+        if distance < best_distance {
+            best_distance = distance;
+            best_label = center;
+        }
+    }
+    (best_label, best_distance)
 }
 
 #[inline]
@@ -1013,8 +1925,9 @@ unsafe fn select_lookup_min_neon(
 #[cfg(test)]
 mod tests {
     use super::{
-        DistanceKernel, add_assign, argmin_f32, argmin_scalar, scalar_distance, scaled_add_assign,
-        select_lookup_min, select_lookup_min_scalar,
+        DistanceKernel, add_assign, argmin_f32, argmin_scalar, nearest_dot_center_any,
+        nearest_l2_center_any, scalar_distance, scaled_add_assign, select_lookup_min,
+        select_lookup_min_scalar,
     };
 
     fn assert_slices_close(actual: &[f32], expected: &[f32], tolerance: f32) {
@@ -1054,15 +1967,104 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_subdimensions_fall_back_to_scalar() {
-        assert!(matches!(
-            DistanceKernel::for_subdim(7),
-            DistanceKernel::Scalar
-        ));
-        assert!(matches!(
-            DistanceKernel::for_subdim(24),
-            DistanceKernel::Scalar
-        ));
+    fn arbitrary_l2_distance_matches_scalar_distance() {
+        for len in [1usize, 2, 3, 7, 15, 16, 31, 63, 64, 65, 127, 257, 784, 1024] {
+            let (left, right) = sample_vectors(len);
+            let expected = scalar_distance(&left, &right);
+            let actual = super::l2_distance_any(&left, &right);
+            assert!(
+                (expected - actual).abs() <= expected.abs().max(1.0) * 1.0e-5,
+                "len={len} expected {expected} got {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn nearest_l2_center_matches_scalar_reference() {
+        for (k, dim) in [
+            (1usize, 7usize),
+            (3, 28),
+            (4, 31),
+            (7, 64),
+            (17, 127),
+            (40, 784),
+        ] {
+            let row = (0..dim)
+                .map(|idx| ((idx * 19 + 7) % 103) as f32 / 23.0)
+                .collect::<Vec<_>>();
+            let centers = (0..k * dim)
+                .map(|idx| ((idx * 29 + 11) % 127) as f32 / 31.0)
+                .collect::<Vec<_>>();
+            let mut expected = (0usize, f32::INFINITY);
+            for center in 0..k {
+                let offset = center * dim;
+                let distance = scalar_distance(&row, &centers[offset..offset + dim]);
+                if distance < expected.1 {
+                    expected = (center, distance);
+                }
+            }
+            let actual = nearest_l2_center_any(&row, &centers, k, dim);
+            assert_eq!(actual.0, expected.0, "k={k} dim={dim}");
+            assert!(
+                (actual.1 - expected.1).abs() <= expected.1.abs().max(1.0) * 1.0e-5,
+                "k={k} dim={dim} expected={} actual={}",
+                expected.1,
+                actual.1
+            );
+        }
+    }
+
+    #[test]
+    fn nearest_dot_center_matches_scalar_reference() {
+        for (k, dim) in [
+            (1usize, 7usize),
+            (3, 28),
+            (4, 31),
+            (7, 64),
+            (17, 127),
+            (80, 768),
+        ] {
+            let row = (0..dim)
+                .map(|idx| ((idx * 19 + 7) % 103) as f32 / 23.0)
+                .collect::<Vec<_>>();
+            let centers = (0..k * dim)
+                .map(|idx| ((idx * 29 + 11) % 127) as f32 / 31.0)
+                .collect::<Vec<_>>();
+            let mut expected = (0usize, f32::NEG_INFINITY);
+            for center in 0..k {
+                let offset = center * dim;
+                let score = row
+                    .iter()
+                    .zip(centers[offset..offset + dim].iter())
+                    .map(|(left, right)| left * right)
+                    .sum::<f32>();
+                if score > expected.1 {
+                    expected = (center, score);
+                }
+            }
+            let actual = nearest_dot_center_any(&row, &centers, k, dim);
+            assert_eq!(actual.0, expected.0, "k={k} dim={dim}");
+            assert!(
+                (actual.1 - expected.1).abs() <= expected.1.abs().max(1.0) * 1.0e-5,
+                "k={k} dim={dim} expected={} actual={}",
+                expected.1,
+                actual.1
+            );
+        }
+    }
+
+    #[test]
+    fn unsupported_subdimensions_use_arbitrary_slice_kernel_when_available() {
+        for subdim in [7usize, 24, 28] {
+            let (left, right) = sample_vectors(subdim);
+            let expected = scalar_distance(&left, &right);
+            let kernel = DistanceKernel::for_subdim(subdim);
+            let actual = kernel.distance(&left, &right);
+            assert!(
+                (expected - actual).abs() < 1e-4,
+                "subdim={subdim} kernel={kernel:?} expected {expected} got {actual}"
+            );
+        }
     }
 
     #[cfg(target_arch = "aarch64")]

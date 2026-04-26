@@ -25,24 +25,34 @@ DEFAULT_VARIANTS = [
     "quality+hybrid-L16",
 ]
 
+CHUNK_VARIANTS = [
+    "quality+adc+coreset",
+    "quality+hybrid-exact",
+    "quality+hybrid-exact+flash",
+    "quality+hybrid-exact+pdx",
+    "quality+hybrid-exact+pdx-prune",
+    "quality+adc+pq4-fastscan-lut-cluster",
+    "quality+hybrid-L4+pq4-fastscan-lut-cluster",
+]
+
 DEFAULT_DATASETS = ["fashion-mnist", "20newsgroups", "ag-news"]
 DEFAULT_SIMD_MODES = ["auto", "avx2", "avx512"]
 
 FUTURE_LANES = [
     {
         "name": "pdx-layout",
-        "status": "planned-tier-1",
-        "reason": "Supplement review promotes vertical raw-vector layout ahead of bound pruning; benchmark row-major vs PDX before implementing ADSampling/BSA.",
+        "status": "benchmarkable-exact-refine",
+        "reason": "PDX raw-vector blocks are available behind CLOSTERA_PDX_EXACT; lossless early-abandon pruning is benchmarkable with CLOSTERA_PDX_PRUNE.",
     },
     {
         "name": "flashassign-raw-lloyd",
-        "status": "planned-tier-0",
-        "reason": "Fused distance+argmin is the next raw-vector and PQ-training dataflow target; current code already avoids N-by-K materialization for PQ lookup assignment.",
+        "status": "benchmarkable-exact-refine",
+        "reason": "FlashAssign-style tiled exact assignment is available behind CLOSTERA_FLASH_EXACT for full exact hybrid assignment.",
     },
     {
         "name": "lightweight-coreset-training",
-        "status": "planned-tier-0",
-        "reason": "Replace uniform/evenly-spaced training samples only after weighted training support lands, so Bachem-style guarantees are not lost.",
+        "status": "benchmarkable-array-training",
+        "reason": "Weighted PQ training and lightweight coreset array sampling are available through training_sample='lightweight_coreset'.",
     },
     {
         "name": "pq4-fastscan",
@@ -57,7 +67,7 @@ FUTURE_LANES = [
     {
         "name": "avq-cosine",
         "status": "partially-implemented",
-        "reason": "Python metric='cosine' normalizes vectors through the existing engine; true spherical centroid updates and Tribase angle pruning remain planned.",
+        "reason": "Python metric='cosine' normalizes vectors and Rust spherical dense-center updates are implemented; Tribase angle pruning remains planned.",
     },
     {
         "name": "soar-redundant-shortlist",
@@ -66,8 +76,8 @@ FUTURE_LANES = [
     },
     {
         "name": "rabitq-encoder",
-        "status": "planned",
-        "reason": "Use Extended-RaBitQ as the primary lane, with 4-bit default plus 1-bit and 7-bit variants; requires distance estimator tests.",
+        "status": "prototype-scaffold",
+        "reason": "A native multi-bit RaBitQ-style prototype codec exists for 1/4/7-bit estimator experiments; not wired into defaults.",
     },
     {
         "name": "turboquant-encoder",
@@ -99,7 +109,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--label", type=str, default="")
     parser.add_argument("--datasets", type=str, default=",".join(DEFAULT_DATASETS))
     parser.add_argument("--simd-modes", type=str, default=",".join(DEFAULT_SIMD_MODES))
-    parser.add_argument("--variants", type=str, default=",".join(DEFAULT_VARIANTS))
+    parser.add_argument("--variant-set", choices=["default", "chunks", "all"], default="default")
+    parser.add_argument("--variants", type=str, default="")
     parser.add_argument("--threads", type=int, default=128)
     parser.add_argument("--taskset", type=str, default="0-127")
     parser.add_argument("--timed-runs", type=int, default=1)
@@ -165,7 +176,14 @@ def main() -> None:
     args = parse_args()
     datasets = split_csv(args.datasets)
     simd_modes = split_csv(args.simd_modes)
-    variants = split_csv(args.variants)
+    if args.variants:
+        variants = split_csv(args.variants)
+    elif args.variant_set == "chunks":
+        variants = CHUNK_VARIANTS
+    elif args.variant_set == "all":
+        variants = DEFAULT_VARIANTS + CHUNK_VARIANTS
+    else:
+        variants = DEFAULT_VARIANTS
     label = args.label or f"frontier-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
     jobs = [
