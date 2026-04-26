@@ -39,6 +39,8 @@ from hardening_utils import (
     timed_call,
 )
 
+REQUIRED_K_GRID_VALUES = (32, 64)
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Benchmark labeled embedding datasets against clostera, FAISS, sklearn, and the original pqkmeans.")
@@ -84,10 +86,11 @@ def infer_num_subquantizers(dim: int) -> int:
     return int(_infer_num_subquantizers(dim))
 
 
-def k_values(true_k: int, multipliers: list[float]) -> list[int]:
+def k_values(true_k: int, multipliers: list[float], rows: int) -> list[int]:
     values = {max(2, int(round(true_k * multiplier))) for multiplier in multipliers}
     values.add(int(true_k))
-    return sorted(values)
+    values.update(REQUIRED_K_GRID_VALUES)
+    return sorted(value for value in values if value <= rows)
 
 
 def supplementary_k_grid(method: str, *, true_k: int, full_grid: list[int]) -> list[int]:
@@ -610,7 +613,7 @@ def benchmark_dataset(args: argparse.Namespace, dataset_dir: Path) -> dict[str, 
     sample_rows = sample_indices(len(vectors), args.sample_rows)
     train = fit_train_matrix(vectors, args.train_rows)
     num_subquantizers = int(manifest.get("recommended_num_subquantizers") or infer_num_subquantizers(dim))
-    k_grid = k_values(true_k, args.k_multipliers)
+    k_grid = k_values(true_k, args.k_multipliers, len(vectors))
     scratch_dir = args.output_json.parent / "_scratch" / dataset_dir.name
 
     method_k_grids = {

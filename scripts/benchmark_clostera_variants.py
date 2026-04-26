@@ -32,6 +32,8 @@ from hardening_utils import (
     timed_call,
 )
 
+REQUIRED_K_GRID_VALUES = (32, 64)
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run Clostera-only quality/speed variant sweeps.")
@@ -97,7 +99,7 @@ def train_matrix(vectors: np.ndarray, train_rows: int, *, seed: int = 0) -> np.n
     return np.ascontiguousarray(vectors[indices], dtype=np.float32)
 
 
-def k_values(manifest: dict[str, Any], explicit_k: int | None, multipliers: list[float]) -> list[int]:
+def k_values(manifest: dict[str, Any], explicit_k: int | None, multipliers: list[float], rows: int) -> list[int]:
     if explicit_k is not None:
         return [int(explicit_k)]
     true_k = int(
@@ -111,7 +113,8 @@ def k_values(manifest: dict[str, Any], explicit_k: int | None, multipliers: list
         raise ValueError("pass --k when the dataset manifest does not expose a label count")
     values = {max(2, int(round(true_k * multiplier))) for multiplier in multipliers}
     values.add(true_k)
-    return sorted(values)
+    values.update(REQUIRED_K_GRID_VALUES)
+    return sorted(value for value in values if value <= rows)
 
 
 def temp_codes_path(prefix: str) -> Path:
@@ -682,7 +685,7 @@ def main() -> None:
             "num_subquantizers": int(num_subquantizers),
             "variants": {},
         }
-        for current_k in k_values(manifest, args.k, args.k_multipliers):
+        for current_k in k_values(manifest, args.k, args.k_multipliers, len(vectors)):
             for variant in variants:
                 log_event(dataset=dataset_name, variant=variant, k=int(current_k), stage="start")
                 runner = build_runner(

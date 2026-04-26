@@ -83,7 +83,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--warmup-runs", type=int, default=0)
     parser.add_argument("--timed-runs", type=int, default=1)
     parser.add_argument("--metrics", type=str, default="sqeuclidean,cosine")
-    parser.add_argument("--ann-k-grid", type=str, default="64,128,256,512")
+    parser.add_argument("--ann-k-grid", type=str, default="32,64,128,256,512")
     parser.add_argument("--max-ann-exact-k", type=int, default=128)
     parser.add_argument("--max-large-exact-k", type=int, default=64)
     parser.add_argument("--large-exact-row-threshold", type=int, default=500_000)

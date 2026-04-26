@@ -84,6 +84,8 @@ DEFAULT_AUTO_CODECS = [
     "clostera-auto-pq4-fastscan",
 ]
 
+REQUIRED_K_GRID_VALUES = (32, 64)
+
 ENV_KEYS = [
     "CLOSTERA_PQ4_FASTSCAN",
     "CLOSTERA_PQ4_LUT_CALIBRATION",
@@ -138,7 +140,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--vector-column", type=str, default="vector")
     parser.add_argument("--label-column", type=str, default="label")
     parser.add_argument("--k-multipliers", type=float, nargs="+", default=[0.5, 1.0, 2.0, 4.0])
-    parser.add_argument("--ann-k-grid", type=str, default="64,128,256,512")
+    parser.add_argument("--ann-k-grid", type=str, default="32,64,128,256,512")
     parser.add_argument("--max-ann-exact-k", type=int, default=128)
     parser.add_argument("--max-large-exact-k", type=int, default=64)
     parser.add_argument("--large-exact-row-threshold", type=int, default=500_000)
@@ -241,11 +243,12 @@ def load_ann_clustering_dataset(path: Path) -> LoadedDataset:
 def labeled_k_grid(true_k: int, multipliers: list[float], rows: int) -> list[int]:
     values = {max(2, int(round(true_k * multiplier))) for multiplier in multipliers}
     values.add(int(true_k))
+    values.update(REQUIRED_K_GRID_VALUES)
     return sorted(value for value in values if value <= rows)
 
 
 def ann_k_grid(value: str, rows: int) -> list[int]:
-    values = sorted({int(item) for item in split_csv(value)})
+    values = sorted({int(item) for item in split_csv(value)} | set(REQUIRED_K_GRID_VALUES))
     return [value for value in values if 1 < value <= rows]
 
 

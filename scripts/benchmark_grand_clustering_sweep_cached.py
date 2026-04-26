@@ -235,6 +235,7 @@ def load_or_initialize_results(args: Any, *, threads: dict[str, int]) -> dict[st
 
 
 def ensure_dataset_entry(results: dict[str, Any], dataset: LoadedDataset, k_grid: list[int]) -> dict[str, Any]:
+    resolved_k_grid = [int(value) for value in k_grid]
     entry = results.setdefault("datasets", {}).setdefault(
         dataset.name,
         {
@@ -245,12 +246,12 @@ def ensure_dataset_entry(results: dict[str, Any], dataset: LoadedDataset, k_grid
             "true_k": dataset.true_k,
             "rows": int(dataset.vectors.shape[0]),
             "dim": int(dataset.vectors.shape[1]),
-            "k_grid": [int(value) for value in k_grid],
+            "k_grid": resolved_k_grid,
             "metrics": {},
         },
     )
     entry.setdefault("metrics", {})
-    entry.setdefault("k_grid", [int(value) for value in k_grid])
+    entry["k_grid"] = sorted({int(value) for value in entry.get("k_grid", [])} | set(resolved_k_grid))
     return entry
 
 
@@ -264,6 +265,7 @@ def ensure_metric_entry(
     num_subquantizers: int,
     k_grid: list[int],
 ) -> dict[str, Any]:
+    resolved_k_grid = [int(value) for value in k_grid]
     dataset_entry = ensure_dataset_entry(results, dataset, k_grid)
     metric_entry = dataset_entry["metrics"].setdefault(
         metric,
@@ -275,12 +277,13 @@ def ensure_metric_entry(
             "sample_rows": int(len(sample_rows)),
             "train_rows": int(len(train)),
             "num_subquantizers": int(num_subquantizers),
-            "k_grid": [int(value) for value in k_grid],
+            "k_grid": resolved_k_grid,
             "clostera": {},
             "faiss": {},
             "auto_k": {},
         },
     )
+    metric_entry["k_grid"] = sorted({int(value) for value in metric_entry.get("k_grid", [])} | set(resolved_k_grid))
     metric_entry.setdefault("clostera", {})
     metric_entry.setdefault("faiss", {})
     metric_entry.setdefault("auto_k", {})
