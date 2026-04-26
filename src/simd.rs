@@ -51,6 +51,26 @@ fn simd_preference() -> SimdPreference {
     *PREFERENCE.get_or_init(SimdPreference::from_env)
 }
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn avx512_auto_enabled() -> bool {
+    let preference = simd_preference();
+    if preference == SimdPreference::Avx512 {
+        return std::arch::is_x86_feature_detected!("avx512f");
+    }
+    if preference != SimdPreference::Auto || !std::arch::is_x86_feature_detected!("avx512f") {
+        return false;
+    }
+    !matches!(
+        env::var("CLOSTERA_AVX512_AUTO")
+            .unwrap_or_else(|_| "1".to_owned())
+            .to_ascii_lowercase()
+            .replace('-', "")
+            .replace('_', "")
+            .as_str(),
+        "0" | "false" | "no" | "off" | "disable" | "disabled"
+    )
+}
+
 impl DistanceKernel {
     pub fn for_subdim(subdim: usize) -> Self {
         if simd_preference() == SimdPreference::Scalar {
@@ -60,9 +80,7 @@ impl DistanceKernel {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
             let preference = simd_preference();
-            if preference == SimdPreference::Avx512
-                && std::arch::is_x86_feature_detected!("avx512f")
-            {
+            if avx512_auto_enabled() {
                 return match subdim {
                     16 => Self::Avx512_16,
                     32 => Self::Avx512_32,
@@ -162,9 +180,7 @@ fn selected_slice_kernel() -> SliceKernel {
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if preference == SimdPreference::Avx512
-                && std::arch::is_x86_feature_detected!("avx512f")
-            {
+            if avx512_auto_enabled() {
                 return SliceKernel::Avx512;
             }
             if matches!(
