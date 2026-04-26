@@ -7,6 +7,7 @@ import math
 import multiprocessing as mp
 import os
 import queue
+import tempfile
 import time
 import traceback
 from collections import defaultdict
@@ -81,12 +82,12 @@ def _timeout_worker(result_queue: Any, fn: Any, args: tuple[Any, ...], kwargs: d
         )
 
 
-def run_with_timeout(fn: Any, *args: Any, timeout_seconds: int, **kwargs: Any) -> Any:
-    timeout_seconds = int(timeout_seconds)
+def run_with_timeout(fn: Any, *args: Any, timeout_seconds: float, start_method: str = "fork", **kwargs: Any) -> Any:
+    timeout_seconds = float(timeout_seconds)
     if timeout_seconds <= 0:
         return fn(*args, **kwargs)
 
-    context = mp.get_context("fork")
+    context = mp.get_context(start_method)
     result_queue = context.Queue(maxsize=1)
     process = context.Process(target=_timeout_worker, args=(result_queue, fn, args, kwargs))
     process.start()
@@ -97,7 +98,7 @@ def run_with_timeout(fn: Any, *args: Any, timeout_seconds: int, **kwargs: Any) -
         if process.is_alive():
             process.terminate()
             process.join(10)
-        raise BenchmarkTimeoutError(f"run exceeded {timeout_seconds} seconds")
+        raise BenchmarkTimeoutError(f"run exceeded {timeout_seconds:.3f} seconds")
 
     try:
         status = result_queue.get_nowait()
@@ -195,6 +196,188 @@ def is_complete(row: Any) -> bool:
 
 def summarize_one(payload: dict[str, Any]) -> dict[str, Any]:
     return summarize_numeric_runs([payload])
+
+
+def cache_reusable_seconds(cache: dict[str, Any]) -> float:
+    return float(cache.get("reusable_seconds", float(cache.get("pq_fit_seconds", 0.0)) + float(cache.get("encode_seconds", 0.0))))
+
+
+def cache_codes(cache: dict[str, Any]) -> np.ndarray:
+    codes = cache.get("codes")
+    if codes is not None:
+        return codes
+    return np.memmap(
+        Path(cache["codes_path"]),
+        mode="r",
+        dtype=np.uint8,
+        shape=tuple(int(value) for value in cache["codes_shape"]),
+    )
+
+
+def serializable_cache_view(cache: dict[str, Any]) -> dict[str, Any]:
+    blocked = {"encoder", "codes", "faiss", "codec"}
+    payload: dict[str, Any] = {}
+    for key, value in cache.items():
+        if key in blocked:
+            continue
+        if isinstance(value, Path):
+            payload[key] = str(value)
+        else:
+            payload[key] = value
+    return payload
+
+
+def cleanup_cache(cache: dict[str, Any] | None) -> None:
+    if cache is None:
+        return
+    codes_path = cache.get("codes_path")
+    cleanup_memmap_array(cache.get("codes"), None if codes_path is None else Path(codes_path))
+    codec_path = cache.get("codec_path")
+    if codec_path is not None:
+        try:
+            Path(codec_path).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def clostera_encoder_from_cache(cache: dict[str, Any]) -> clostera.PQEncoder:
+    encoder = cache.get("encoder")
+    if encoder is not None:
+        return encoder
+    return clostera.PQEncoder.from_codewords(
+        np.asarray(cache["codewords"], dtype=np.float32),
+        rotation=None if cache.get("rotation") is None else np.asarray(cache["rotation"], dtype=np.float32),
+        iterations=int(cache.get("encoder_iterations", 20)),
+        seed=int(cache.get("encoder_seed", 0)),
+        opq_iterations=int(cache.get("encoder_opq_iterations", 0)),
+        metric=str(cache.get("encoder_metric", "sqeuclidean")),
+        training_sample=str(cache.get("encoder_training_sample", "random")),
+    )
+
+
+def add_cached_row_timing(
+    payload: dict[str, Any],
+    *,
+    cache: dict[str, Any],
+    distinct_wall_seconds: float,
+    row_timeout_seconds: float,
+) -> dict[str, Any]:
+    reusable_seconds = cache_reusable_seconds(cache)
+    previous_end_to_end = payload.get("end_to_end_seconds")
+    payload["algorithm_end_to_end_seconds"] = previous_end_to_end
+    payload["reusable_seconds"] = reusable_seconds
+    payload["distinct_wall_seconds"] = float(distinct_wall_seconds)
+    payload["row_wall_seconds"] = float(reusable_seconds + distinct_wall_seconds)
+    payload["row_timeout_seconds"] = float(row_timeout_seconds)
+    payload["end_to_end_seconds"] = float(reusable_seconds + distinct_wall_seconds)
+    return payload
+
+
+def cached_timeout_failure(
+    *,
+    name: str,
+    metric: str,
+    k: int,
+    timeout_seconds: float,
+    error: str,
+    cache: dict[str, Any],
+    variant: str | None = None,
+    failure_type: str = "timeout",
+) -> dict[str, Any]:
+    reusable_seconds = cache_reusable_seconds(cache)
+    payload = failure_payload(
+        name=name,
+        metric=metric,
+        k=int(k),
+        variant=variant,
+        failure_type=failure_type,
+        error=error,
+        timeout_seconds=int(timeout_seconds),
+    )
+    payload.update(
+        {
+            "codec_cache_reused": True,
+            "codec_group_id": cache.get("codec_group_id"),
+            "reusable_seconds": reusable_seconds,
+            "row_timeout_seconds": float(timeout_seconds),
+            "remaining_distinct_timeout_seconds": max(0.0, float(timeout_seconds) - reusable_seconds),
+        }
+    )
+    return payload
+
+
+def run_cached_payload_or_failure(
+    fn: Any,
+    *,
+    cache: dict[str, Any],
+    args: Any,
+    display_name: str,
+    failure_metric: str,
+    failure_k: int,
+    failure_variant: str | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    row_timeout_seconds = float(args.run_timeout_seconds)
+    reusable_seconds = cache_reusable_seconds(cache)
+    remaining_seconds = row_timeout_seconds - reusable_seconds
+    if remaining_seconds <= 0.0:
+        return cached_timeout_failure(
+            name=display_name,
+            metric=failure_metric,
+            k=int(failure_k),
+            variant=failure_variant,
+            timeout_seconds=row_timeout_seconds,
+            cache=cache,
+            error=(
+                "reusable codec phase exceeded row timeout: "
+                f"{reusable_seconds:.3f}s reusable > {row_timeout_seconds:.3f}s budget"
+            ),
+        )
+
+    start = time.perf_counter()
+    try:
+        payload = run_with_timeout(
+            fn,
+            timeout_seconds=remaining_seconds,
+            start_method="spawn",
+            cache=serializable_cache_view(cache),
+            **kwargs,
+        )
+    except BenchmarkTimeoutError as exc:
+        distinct_wall_seconds = time.perf_counter() - start
+        return cached_timeout_failure(
+            name=display_name,
+            metric=failure_metric,
+            k=int(failure_k),
+            variant=failure_variant,
+            timeout_seconds=row_timeout_seconds,
+            cache=cache,
+            error=(
+                f"row exceeded {row_timeout_seconds:.3f}s total budget "
+                f"({reusable_seconds:.3f}s reusable + >{remaining_seconds:.3f}s distinct): {exc}"
+            ),
+        ) | {"distinct_wall_seconds": float(distinct_wall_seconds), "row_wall_seconds": float(reusable_seconds + distinct_wall_seconds)}
+    except BenchmarkChildError as exc:
+        return cached_timeout_failure(
+            name=display_name,
+            metric=failure_metric,
+            k=int(failure_k),
+            variant=failure_variant,
+            timeout_seconds=row_timeout_seconds,
+            cache=cache,
+            error=str(exc),
+            failure_type="exception",
+        )
+
+    distinct_wall_seconds = time.perf_counter() - start
+    return summarize_one(
+        add_cached_row_timing(
+            payload,
+            cache=cache,
+            distinct_wall_seconds=distinct_wall_seconds,
+            row_timeout_seconds=row_timeout_seconds,
+        )
+    )
 
 
 def load_or_initialize_results(args: Any, *, threads: dict[str, int]) -> dict[str, Any]:
@@ -367,13 +550,25 @@ def fit_clostera_codec_group(
             vectors,
             batch_size=batch_rows,
             output_path=codes_path,
+            max_ram_bytes=1 << 62,
         )
+        if isinstance(codes, np.memmap):
+            codes.flush()
     return {
         "encoder": encoder,
+        "codewords": np.ascontiguousarray(encoder.codewords, dtype=np.float32),
+        "rotation": None if encoder.rotation is None else np.ascontiguousarray(encoder.rotation, dtype=np.float32),
+        "encoder_iterations": int(encoder.iterations),
+        "encoder_seed": int(encoder.seed),
+        "encoder_opq_iterations": int(encoder.opq_iterations),
+        "encoder_metric": encoder.metric,
+        "encoder_training_sample": encoder.training_sample,
         "codes": codes,
         "codes_path": codes_path,
+        "codes_shape": tuple(int(value) for value in codes.shape),
         "pq_fit_seconds": float(pq_fit_seconds),
         "encode_seconds": float(encode_seconds),
+        "reusable_seconds": float(pq_fit_seconds + encode_seconds),
         "fit_peak": int(fit_peak),
         "encode_peak": int(encode_peak),
         "codec_group_id": "|".join(str(part) for part in codec_key),
@@ -397,8 +592,8 @@ def clostera_payload_from_cache(
     quality_mode = str(config["quality_mode"])
     top_l = int(config["top_l"])
     nredo = int(config["nredo"])
-    encoder = cache["encoder"]
-    codes = cache["codes"]
+    encoder = clostera_encoder_from_cache(cache)
+    codes = cache_codes(cache)
     with clostera_variant_environment(config):
         clusterer = clostera.PQKMeans(
             encoder=encoder,
@@ -633,6 +828,7 @@ def fit_faiss_codec_group(
     threads: int,
     scratch_dir: Path,
 ) -> dict[str, Any]:
+    scratch_dir.mkdir(parents=True, exist_ok=True)
     faiss = faiss_module(threads)
     codec = build_faiss_codec(
         faiss,
@@ -644,6 +840,10 @@ def fit_faiss_codec_group(
         opq_iterations=int(opq_iterations),
     )
     _codec, pq_fit_seconds, fit_peak = timed_call(codec.train, train)
+    codec_handle = tempfile.NamedTemporaryFile(prefix=f"{method}-{metric}-codec-", suffix=".faiss", dir=scratch_dir, delete=False)
+    codec_handle.close()
+    codec_path = Path(codec_handle.name)
+    faiss.write_index(codec, str(codec_path))
     codes_path = temp_codes_path(scratch_dir, f"{method}-{metric}-cache-")
     code_size = int(codec.sa_code_size())
 
@@ -659,10 +859,14 @@ def fit_faiss_codec_group(
     return {
         "faiss": faiss,
         "codec": codec,
+        "codec_path": codec_path,
         "codes": codes,
         "codes_path": codes_path,
+        "codes_shape": tuple(int(value) for value in codes.shape),
+        "threads": int(threads),
         "pq_fit_seconds": float(pq_fit_seconds),
         "encode_seconds": float(encode_seconds),
+        "reusable_seconds": float(pq_fit_seconds + encode_seconds),
         "fit_peak": int(fit_peak),
         "encode_peak": int(encode_peak),
         "codec_group_id": f"{method}|{metric}|m={num_subquantizers}|ks={codebook_size}|opq={opq_iterations}",
@@ -682,9 +886,13 @@ def faiss_pq_payload_from_cache(
     seed: int,
     batch_rows: int,
 ) -> dict[str, Any]:
-    faiss = cache["faiss"]
-    codec = cache["codec"]
-    codes = cache["codes"]
+    if cache.get("faiss") is not None and cache.get("codec") is not None:
+        faiss = cache["faiss"]
+        codec = cache["codec"]
+    else:
+        faiss = faiss_module(int(cache.get("threads", 1)))
+        codec = faiss.read_index(str(cache["codec_path"]))
+    codes = cache_codes(cache)
 
     def cluster_codes() -> tuple[np.ndarray, np.ndarray]:
         clustering = faiss_clustering(faiss, vectors.shape[1], int(k), metric=metric, iterations=cluster_iterations, seed=seed)
@@ -920,51 +1128,18 @@ def run_metric_cached(
             opq_iterations=args.opq_iterations,
         )
         log_event(dataset=dataset.name, metric=metric, codec_group="clostera", key=list(codec_key), jobs=len(jobs), stage="fit-encode-start")
+        cache: dict[str, Any] | None = None
         try:
-            payloads = run_with_timeout(
-                clostera_codec_group_payloads,
-                timeout_seconds=int(args.run_timeout_seconds),
+            cache = fit_clostera_codec_group(
                 codec_key=codec_key,
                 representative_config=representative,
                 train=train,
                 vectors=vectors,
-                truth=dataset.labels,
-                sample_rows=sample_rows,
-                jobs=jobs,
                 pq_iterations=args.pq_iterations,
-                cluster_iterations=args.cluster_iterations,
                 seed=args.seed,
                 batch_rows=args.batch_rows,
                 scratch_dir=scratch_dir,
             )
-        except BenchmarkTimeoutError as exc:
-            log_event(dataset=dataset.name, metric=metric, codec_group="clostera", key=list(codec_key), stage="fit-encode-timeout", error=str(exc))
-            for variant, current_k, row_key in jobs:
-                metric_entry["clostera"][row_key] = failure_payload(
-                    name="clostera",
-                    variant=variant,
-                    metric=metric,
-                    k=int(current_k),
-                    failure_type="timeout",
-                    error=str(exc),
-                    timeout_seconds=int(args.run_timeout_seconds),
-                )
-            write_checkpoint(args.output_json, results)
-            continue
-        except BenchmarkChildError as exc:
-            log_event(dataset=dataset.name, metric=metric, codec_group="clostera", key=list(codec_key), stage="fit-encode-failed", error=str(exc))
-            for variant, current_k, row_key in jobs:
-                metric_entry["clostera"][row_key] = failure_payload(
-                    name="clostera",
-                    variant=variant,
-                    metric=metric,
-                    k=int(current_k),
-                    failure_type="exception",
-                    error=str(exc),
-                    timeout_seconds=int(args.run_timeout_seconds),
-                )
-            write_checkpoint(args.output_json, results)
-            continue
         except Exception as exc:  # noqa: BLE001 - record benchmark failures and continue.
             log_event(dataset=dataset.name, metric=metric, codec_group="clostera", key=list(codec_key), stage="fit-encode-failed", error=str(exc))
             for variant, current_k, row_key in jobs:
@@ -979,13 +1154,51 @@ def run_metric_cached(
                 )
             write_checkpoint(args.output_json, results)
             continue
-        log_event(dataset=dataset.name, metric=metric, codec_group="clostera", key=list(codec_key), jobs=len(jobs), stage="fit-encode-done")
-        for variant, current_k, row_key in jobs:
-            if is_complete(metric_entry["clostera"].get(row_key)):
-                continue
-            log_event(dataset=dataset.name, metric=metric, variant=variant, k=int(current_k), stage="done-cached")
-            metric_entry["clostera"][row_key] = summarize_one(payloads[row_key])
-            write_checkpoint(args.output_json, results)
+        try:
+            log_event(
+                dataset=dataset.name,
+                metric=metric,
+                codec_group="clostera",
+                key=list(codec_key),
+                jobs=len(jobs),
+                reusable_seconds=cache_reusable_seconds(cache),
+                stage="fit-encode-done",
+            )
+            for variant, current_k, row_key in jobs:
+                if is_complete(metric_entry["clostera"].get(row_key)):
+                    continue
+                log_event(
+                    dataset=dataset.name,
+                    metric=metric,
+                    variant=variant,
+                    k=int(current_k),
+                    reusable_seconds=cache_reusable_seconds(cache),
+                    stage="start-cached-row",
+                )
+                metric_entry["clostera"][row_key] = run_cached_payload_or_failure(
+                    clostera_payload_from_cache,
+                    cache=cache,
+                    args=args,
+                    display_name="clostera",
+                    failure_metric=metric,
+                    failure_k=int(current_k),
+                    failure_variant=variant,
+                    variant=variant,
+                    metric=metric,
+                    vectors=vectors,
+                    truth=dataset.labels,
+                    sample_rows=sample_rows,
+                    k=int(current_k),
+                    cluster_iterations=args.cluster_iterations,
+                    seed=args.seed,
+                    batch_rows=args.batch_rows,
+                )
+                log_event(dataset=dataset.name, metric=metric, variant=variant, k=int(current_k), stage="done-cached")
+                write_checkpoint(args.output_json, results)
+        finally:
+            cleanup_cache(cache)
+            del cache
+            gc.collect()
 
     # FAISS dense KMeans is inherently per-K. Keep it separate.
     for current_k in k_grid:
@@ -1041,53 +1254,21 @@ def run_metric_cached(
     for codec_key, jobs in faiss_groups.items():
         method, _, resolved_m, resolved_codebook, resolved_opq = codec_key
         log_event(dataset=dataset.name, metric=metric, codec_group="faiss", key=list(codec_key), jobs=len(jobs), stage="fit-encode-start")
+        cache: dict[str, Any] | None = None
         try:
-            payloads = run_with_timeout(
-                faiss_codec_group_payloads,
-                timeout_seconds=int(args.run_timeout_seconds),
+            cache = fit_faiss_codec_group(
                 method=str(method),
                 metric=metric,
                 vectors=vectors,
-                truth=dataset.labels,
-                sample_rows=sample_rows,
                 train=train,
-                jobs=jobs,
                 num_subquantizers=int(resolved_m),
                 codebook_size=int(resolved_codebook),
                 pq_iterations=args.pq_iterations,
                 opq_iterations=int(resolved_opq),
-                cluster_iterations=args.cluster_iterations,
-                seed=args.seed,
                 batch_rows=args.batch_rows,
                 threads=args.threads,
                 scratch_dir=scratch_dir,
             )
-        except BenchmarkTimeoutError as exc:
-            log_event(dataset=dataset.name, metric=metric, codec_group="faiss", key=list(codec_key), stage="fit-encode-timeout", error=str(exc))
-            for method_name, current_k, row_key in jobs:
-                metric_entry["faiss"][row_key] = failure_payload(
-                    name=method_name,
-                    metric=metric,
-                    k=int(current_k),
-                    failure_type="timeout",
-                    error=str(exc),
-                    timeout_seconds=int(args.run_timeout_seconds),
-                )
-            write_checkpoint(args.output_json, results)
-            continue
-        except BenchmarkChildError as exc:
-            log_event(dataset=dataset.name, metric=metric, codec_group="faiss", key=list(codec_key), stage="fit-encode-failed", error=str(exc))
-            for method_name, current_k, row_key in jobs:
-                metric_entry["faiss"][row_key] = failure_payload(
-                    name=method_name,
-                    metric=metric,
-                    k=int(current_k),
-                    failure_type="exception",
-                    error=str(exc),
-                    timeout_seconds=int(args.run_timeout_seconds),
-                )
-            write_checkpoint(args.output_json, results)
-            continue
         except Exception as exc:  # noqa: BLE001 - record benchmark failures and continue.
             log_event(dataset=dataset.name, metric=metric, codec_group="faiss", key=list(codec_key), stage="fit-encode-failed", error=str(exc))
             for method_name, current_k, row_key in jobs:
@@ -1101,13 +1282,50 @@ def run_metric_cached(
                 )
             write_checkpoint(args.output_json, results)
             continue
-        log_event(dataset=dataset.name, metric=metric, codec_group="faiss", key=list(codec_key), jobs=len(jobs), stage="fit-encode-done")
-        for method_name, current_k, row_key in jobs:
-            if is_complete(metric_entry["faiss"].get(row_key)):
-                continue
-            log_event(dataset=dataset.name, metric=metric, method=method_name, k=int(current_k), stage="done-cached")
-            metric_entry["faiss"][row_key] = summarize_one(payloads[row_key])
-            write_checkpoint(args.output_json, results)
+        try:
+            log_event(
+                dataset=dataset.name,
+                metric=metric,
+                codec_group="faiss",
+                key=list(codec_key),
+                jobs=len(jobs),
+                reusable_seconds=cache_reusable_seconds(cache),
+                stage="fit-encode-done",
+            )
+            for method_name, current_k, row_key in jobs:
+                if is_complete(metric_entry["faiss"].get(row_key)):
+                    continue
+                log_event(
+                    dataset=dataset.name,
+                    metric=metric,
+                    method=method_name,
+                    k=int(current_k),
+                    reusable_seconds=cache_reusable_seconds(cache),
+                    stage="start-cached-row",
+                )
+                metric_entry["faiss"][row_key] = run_cached_payload_or_failure(
+                    faiss_pq_payload_from_cache,
+                    cache=cache,
+                    args=args,
+                    display_name=method_name,
+                    failure_metric=metric,
+                    failure_k=int(current_k),
+                    method=method_name,
+                    metric=metric,
+                    vectors=vectors,
+                    truth=dataset.labels,
+                    sample_rows=sample_rows,
+                    k=int(current_k),
+                    cluster_iterations=args.cluster_iterations,
+                    seed=args.seed,
+                    batch_rows=args.batch_rows,
+                )
+                log_event(dataset=dataset.name, metric=metric, method=method_name, k=int(current_k), stage="done-cached")
+                write_checkpoint(args.output_json, results)
+        finally:
+            cleanup_cache(cache)
+            del cache
+            gc.collect()
 
     del vectors
     del train
