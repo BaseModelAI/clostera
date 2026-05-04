@@ -1,5 +1,3 @@
-# Clostera - billion scale clustering
-
 ![Clostera hero banner](docs/assets/Clostera.png)
 
 Made with ❤️ by [Synerise](https://synerise.com).
