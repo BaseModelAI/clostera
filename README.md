@@ -1,5 +1,7 @@
 # Clostera - billion scale clustering
 
+![Clostera hero banner](docs/assets/Clostera.png)
+
 Made with ❤️ by [Synerise](https://synerise.com).
 
 Clostera is a Rust-native clustering library for large vector datasets, including 100M-1B vector workloads on a single machine. The public API is deliberately small: pass vectors, pass `K`, pass the metric, and either let `algorithm="auto"` choose the backend or select a concrete algorithm by name.
