@@ -84,6 +84,10 @@ def rows_dim(dataset: dict[str, Any]) -> tuple[int | None, int | None]:
     return read_int(("rows", "N_vectors", "n_total")), read_int(("dim", "vector_dim", "D"))
 
 
+def display_dataset_name(name: str) -> str:
+    return name.split("/", 1)[0]
+
+
 def score_for(kind: str, metric: str, row: dict[str, Any]) -> tuple[str, str, float] | tuple[None, None, None]:
     if kind == "real":
         value = scalar(row.get("v_measure"))
@@ -186,9 +190,10 @@ def collect_candidates() -> tuple[dict[tuple[Any, ...], dict[str, dict[str, Any]
         payload = json.loads(path.read_text())
         for dataset_name, dataset in payload["datasets"].items():
             row_count, dim = rows_dim(dataset)
+            output_kind = "ann" if str(dataset.get("kind", "")).startswith("ann") else "real"
             datasets[dataset_name] = {
-                "dataset": dataset_name,
-                "kind": "real",
+                "dataset": display_dataset_name(dataset_name),
+                "kind": output_kind,
                 "rows": row_count,
                 "dim": dim,
                 "true_k": dataset.get("true_k"),
@@ -205,7 +210,7 @@ def collect_candidates() -> tuple[dict[tuple[Any, ...], dict[str, dict[str, Any]
                         score_metric, direction, score = score_for("real", metric, result)
                         if k is None or elapsed is None or score is None:
                             continue
-                        group_key = (dataset_name, "real", row_count, dim, metric, k)
+                        group_key = (dataset_name, output_kind, row_count, dim, metric, k)
                         variant = method_name(result, key)
                         row = {
                             "variant": variant,
@@ -222,7 +227,7 @@ def collect_candidates() -> tuple[dict[tuple[Any, ...], dict[str, dict[str, Any]
     for dataset_name, dataset in synthetic["datasets"].items():
         row_count, dim = rows_dim(dataset)
         datasets[dataset_name] = {
-            "dataset": dataset_name,
+            "dataset": display_dataset_name(dataset_name),
             "kind": "synthetic",
             "rows": row_count,
             "dim": dim,
@@ -288,7 +293,7 @@ def choose_rows(candidates: dict[tuple[Any, ...], dict[str, dict[str, Any]]]) ->
 
         rows.append(
             {
-                "dataset": dataset,
+                "dataset": display_dataset_name(str(dataset)),
                 "kind": kind,
                 "N_vectors": row_count,
                 "vector_dim": dim,
@@ -344,7 +349,7 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         best_choices = Counter(str(row["best_quality_variant"]) for row in group)
         summary.append(
             {
-                "dataset": dataset,
+                "dataset": display_dataset_name(str(dataset)),
                 "kind": kind,
                 "N_vectors": row_count,
                 "vector_dim": dim,

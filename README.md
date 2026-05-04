@@ -1,10 +1,35 @@
-# Clostera
+# Clostera - billion scale clustering
 
-Rust-native clustering for large vector datasets. The public API is deliberately small: pass vectors, pass `K`, pass the metric, and either let `algorithm="auto"` choose a backend from benchmark-derived rules or select a concrete backend by name.
+Made with ❤️ by [Synerise](https://synerise.com).
+
+Clostera is a Rust-native clustering library for large vector datasets, including 100M-1B vector workloads on a single machine. The public API is deliberately small: pass vectors, pass `K`, pass the metric, and either let `algorithm="auto"` choose the backend or select a concrete algorithm by name.
+
+It is built around OpenBLAS-backed dense math where BLAS helps, tuned Rust kernels where BLAS is the wrong abstraction, runtime SIMD dispatch for `AVX2`, `AVX-512`, and `NEON`, and native Apple Silicon support for M-series chips via Accelerate + NEON. For datasets that do not fit comfortably in RAM, Clostera supports parquet and `numpy.memmap` workflows so the heavy data can stay out-of-core.
 
 ```bash
 pip install clostera
 ```
+
+## Clostera vs FAISS
+
+The headline numbers below come from the committed benchmark artifacts in [`benchmarks/results/`](benchmarks/results). They cover real labeled datasets, real ANN datasets without labels, and large synthetic datasets with labels. All rows are CPU-only. Clostera and FAISS were both capped to 64 cores on the same `szymon3` machine.
+
+| Comparison on completed `(dataset, metric, K)` cells | Clostera | FAISS | Notes |
+| --- | ---: | ---: | --- |
+| Best measured quality winner | 108 / 137 | 29 / 137 | This is the pure quality leaderboard; FAISS does win here sometimes. |
+| <=2.5% quality loss and >=1.5x speed winner | 131 / 137 | 6 / 137 | This is the practical quality-speed rule used for the README tables. |
+| Fastest completed row | 133 / 137 | 4 / 137 | Fastest regardless of quality. |
+| `auto` faster than fastest FAISS when both completed | 106 / 115 | 9 / 115 | Median `auto` speedup over fastest FAISS on those wins: 13.4x. |
+| `auto` within 2.5% of best FAISS quality | 115 / 115 | - | Median quality gap against best FAISS quality: 0.0%. |
+| `auto` equal or better than best FAISS quality | 75 / 115 | 40 / 115 | Uses the per-dataset score direction. |
+
+Timeouts matter at this scale. On the real labeled + ANN sweep, FAISS had 20 timeout/pruned rows out of 450 scheduled FAISS rows; Clostera had 0 out of 2160 scheduled Clostera rows. On the large synthetic snapshot, FAISS had 160 timeout/pruned rows out of 236 scheduled FAISS rows. Clostera also had 340 timeout/pruned rows out of 720 scheduled Clostera rows because the sweep intentionally included expensive exploratory variants. Failed and pruned rows are excluded from all winner tables.
+
+`algorithm="auto"` is not an oracle. It is a static, auditable rule over `{N, D, K, metric}`. In the completed benchmark snapshot, the selected `auto` backend has an available measured row for 130 cells; all 130 are within 2.5% of the best measured quality score, with median quality gap 0.037% and median speedup 2.69x versus the best-quality row.
+
+## End-to-End Examples
+
+Auto mode:
 
 ```python
 import numpy as np
@@ -22,7 +47,35 @@ labels = clusterer.fit_transform(vectors)
 print(clusterer.algorithm_)  # concrete backend selected by auto
 ```
 
-Clostera is a Python package with a Rust core. The Python layer is a thin NumPy/parquet interface; the clustering kernels, product quantization, dense exact paths, hybrid refinement paths, and parallel reductions live in Rust.
+Chosen algorithm:
+
+```python
+import numpy as np
+import clostera
+
+vectors = np.load("vectors.npy").astype(np.float32)
+
+clusterer = clostera.Clusterer(
+    k=512,
+    metric="cosine",
+    algorithm="quality+hybrid-L16",
+)
+labels = clusterer.fit_transform(vectors)
+```
+
+Out-of-core `memmap` input:
+
+```python
+import numpy as np
+import clostera
+
+vectors = np.memmap("vectors.f32", dtype=np.float32, mode="r", shape=(1_000_000_000, 256))
+
+clusterer = clostera.Clusterer(k=1024, metric="euclidean", algorithm="auto")
+labels = clusterer.fit_transform(vectors)
+```
+
+Clostera is a Python package with a Rust core. The Python layer is a thin NumPy/parquet interface; clustering kernels, product quantization, dense exact paths, hybrid refinement paths, SIMD lookup scans, and parallel reductions live in Rust.
 
 ## API Contract
 
@@ -44,33 +97,55 @@ Then choose one:
 ```python
 print(clostera.available_metrics())
 print(clostera.available_algorithms())
-
-clusterer = clostera.Clusterer(
-    k=512,
-    metric="cosine",
-    algorithm="quality+hybrid-L16",
-)
 ```
 
-The exposed high-level algorithms are fixed names, not template parameters:
+## Algorithms
 
-```text
-auto
-clostera-default
-clostera-fastest
-clostera-dense-exact-row
-clostera-dense-exact-random
-clostera-dense-exact-nredo
-quality+adc
-quality+adc+nredo
-quality+adc+coreset
-quality+adc+pq4-fastscan
-quality+adc+pq4-fastscan-lut-cluster
-quality+hybrid-L2
-quality+hybrid-L4
-quality+hybrid-L8
-quality+hybrid-L16
-quality+hybrid-L4+pq4-fastscan-lut-cluster
+The high-level algorithm names are fixed public choices, not template strings.
+
+| Algorithm | What it does |
+| --- | --- |
+| `auto` | Chooses a concrete backend from `N`, `D`, `K`, and `metric` using the current benchmark-derived rule. |
+| `clostera-default` | OPQ/PQ quality path. Trains a quantizer, encodes vectors, and lets the lower-level engine choose its quality path. |
+| `clostera-fastest` | Plain PQ compressed-domain clustering. This is the high-throughput path when approximate compressed clustering is acceptable. |
+| `clostera-dense-exact-row` | Exact Lloyd k-means on raw vectors with kmeans++ initialization and a fused rowwise assignment kernel. This is the dominant auto choice for many high-K and high-D cases. |
+| `clostera-dense-exact-random` | Exact Lloyd k-means on raw vectors with random initialization. It is often faster and good enough in the middle-K region. |
+| `clostera-dense-exact-nredo` | Exact Lloyd k-means with multiple deterministic restarts. It spends more work to reduce initialization risk at low K or difficult shapes. |
+| `quality+adc` | OPQ/PQ-encoded dataset with dense `f32` centroids. Assignment uses asymmetric-distance-computation lookup tables instead of quantizing centroids. |
+| `quality+adc+nredo` | `quality+adc` with multiple restarts. Useful when compressed assignment needs stronger initialization. |
+| `quality+adc+coreset` | `quality+adc` trained from a lightweight coreset sample. Useful for low-K L2 cases where a naive random sample is weak. |
+| `quality+adc+pq4-fastscan` | ADC path using a packed 4-bit PQ layout and FastScan-style lookup scans. |
+| `quality+adc+pq4-fastscan-lut-cluster` | PQ4 FastScan ADC with quantized lookup-table clustering support. |
+| `quality+hybrid-L2` | OPQ/PQ lookup produces two candidate centroids, then raw-vector exact distance rescoring chooses the winner. |
+| `quality+hybrid-L4` | Hybrid exact refinement with four shortlisted centroids. |
+| `quality+hybrid-L8` | Hybrid exact refinement with eight shortlisted centroids. |
+| `quality+hybrid-L16` | Hybrid exact refinement with sixteen shortlisted centroids; common for low-dimensional ANN-like high-K workloads. |
+| `quality+hybrid-L4+pq4-fastscan-lut-cluster` | Hybrid `L4` refinement with packed PQ4 lookup-table clustering; useful where compressed shortlists preserve quality but dense rescoring is still needed. |
+
+Additional benchmark-only names in the raw JSON:
+
+| Benchmark variant | What it tests |
+| --- | --- |
+| `clostera-dense-exact` | Dense exact baseline using the default dense assignment/update settings. |
+| `clostera-dense-exact-faisslike` | Dense exact path configured with random initialization, BLAS assignment, and sharded updates to resemble a conventional FAISS-like dense k-means profile. |
+| `clostera-dense-exact-sharded` | Dense exact path with sharded center reductions to reduce cache-line contention. |
+| `clostera-dense-exact-blas` | Dense exact path using the BLAS assignment backend. |
+| `clostera-dense-exact-bound` | Dense exact path with conservative early-abandon/bounds enabled. |
+| `fastest+pq4-fastscan` | Compressed-only PQ path with 4-bit packed codes and FastScan-style lookup scans. |
+| `quality+hybrid-L4+pq4-fastscan` | Hybrid `L4` shortlist refinement using packed PQ4 FastScan lookup. |
+| `quality+hybrid-exact` | Hybrid path with effectively full exact dense rescoring instead of a small shortlist. |
+| `quality+hybrid-exact+flash` | Full exact hybrid rescoring using the tiled FlashAssign-style dense kernel. |
+| `quality+hybrid-exact+pdx` | Full exact hybrid rescoring using the PDX vertical layout. |
+| `quality+hybrid-exact+pdx-prune` | PDX exact rescoring with dimension-wise pruning/early abandon. |
+
+The SIMD layer includes x86 `AVX2` and `AVX-512` kernels for dense distances, dot products, argmin, scaled adds, and lookup-table scans, plus `NEON` kernels for Apple Silicon/M-series and other AArch64 targets. Runtime selection is controlled by:
+
+```bash
+CLOSTERA_SIMD=auto      # default
+CLOSTERA_SIMD=scalar
+CLOSTERA_SIMD=avx2
+CLOSTERA_SIMD=avx512
+CLOSTERA_SIMD=neon
 ```
 
 ## What Auto Does
@@ -266,12 +341,12 @@ quality+adc+pq4-fastscan-lut-cluster
 | `gist-960-euclidean` | ANN | 1M | 960 | - | `32,64,128,256,512` | `sqeuclidean,cosine` |
 | `glove-100-angular` | ANN | 1.18351M | 100 | - | `32,64,128,256,512` | `sqeuclidean,cosine` |
 | `sift-128-euclidean` | ANN | 1M | 128 | - | `32,64,128,256,512` | `sqeuclidean,cosine` |
-| `n100m_k2048_d1024_iso_gaussian_balanced / iso_gaussian_balanced` | synthetic | 100M | 1024 | 2048 | `512,1024,2048,4096` | `cosine,sqeuclidean` |
-| `n100m_k256_d1024_mixed_curse / mixed_curse` | synthetic | 100M | 1024 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
-| `n100m_k256_d512_iso_gaussian_zipf / iso_gaussian_zipf` | synthetic | 100M | 512 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
-| `n100m_k64_d256_swiss_roll_lifted / swiss_roll_lifted` | synthetic | 100M | 256 | 64 | `16,32,64,128` | `cosine,sqeuclidean` |
-| `n1b_k1024_d256_hub_inducing / hub_inducing` | synthetic | 1B | 256 | 1024 | `256,512,1024,2048` | `cosine,sqeuclidean` |
-| `n1b_k256_d256_iso_gaussian_balanced / iso_gaussian_balanced` | synthetic | 1B | 256 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
+| `n100m_k2048_d1024_iso_gaussian_balanced` | synthetic | 100M | 1024 | 2048 | `512,1024,2048,4096` | `cosine,sqeuclidean` |
+| `n100m_k256_d1024_mixed_curse` | synthetic | 100M | 1024 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
+| `n100m_k256_d512_iso_gaussian_zipf` | synthetic | 100M | 512 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
+| `n100m_k64_d256_swiss_roll_lifted` | synthetic | 100M | 256 | 64 | `16,32,64,128` | `cosine,sqeuclidean` |
+| `n1b_k1024_d256_hub_inducing` | synthetic | 1B | 256 | 1024 | `256,512,1024,2048` | `cosine,sqeuclidean` |
+| `n1b_k256_d256_iso_gaussian_balanced` | synthetic | 1B | 256 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
 
 Synthetic datasets are not `make_blobs`. The committed generator archive [`synthetic_hard_graph_generator_harness.tar.gz`](synthetic_hard_graph_generator_harness.tar.gz) contains deterministic raw-f32 shard generation for families that stress imbalance, heavy tails, anisotropy, hubness, manifold structure, irrelevant dimensions, and direction/magnitude confounding. Labels are included, but algorithms do not receive labels or contamination markers.
 
@@ -289,12 +364,12 @@ This table aggregates completed `(dataset, metric, K)` cells. "Quality gap" is r
 | `gist-960-euclidean` | 10 | `clostera-dense-exact-row:6; clostera-dense-exact-random:4` | 0.00918% | 0.0731% | 8.8x |
 | `glove-100-angular` | 10 | `clostera-dense-exact-random:4; quality+hybrid-L16:4; clostera-dense-exact-row:2` | 0.0673% | 1.09% | 2.23x |
 | `sift-128-euclidean` | 10 | `clostera-dense-exact-random:4; quality+hybrid-L16:4; clostera-dense-exact-row:2` | 0.0169% | 0.119% | 6.21x |
-| `n100m_k2048_d1024_iso_gaussian_balanced / iso_gaussian_balanced` | 8 | `clostera-dense-exact-row:8` | 0% | 0.000106% | 1x |
-| `n100m_k256_d1024_mixed_curse / mixed_curse` | 8 | `clostera-dense-exact-random:4; clostera-dense-exact-row:4` | 0.227% | 0.472% | 2.43x |
-| `n100m_k256_d512_iso_gaussian_zipf / iso_gaussian_zipf` | 8 | `clostera-dense-exact-random:4; clostera-dense-exact-row:4` | 0.0522% | 0.246% | 2.3x |
-| `n100m_k64_d256_swiss_roll_lifted / swiss_roll_lifted` | 8 | `clostera-dense-exact-nredo:3; clostera-dense-exact-row:2; quality+adc+nredo:2` | 0% | 2.29% | 1x |
-| `n1b_k1024_d256_hub_inducing / hub_inducing` | 8 | `clostera-dense-exact-row:8` | 0% | 0.0791% | 1x |
-| `n1b_k256_d256_iso_gaussian_balanced / iso_gaussian_balanced` | 7 | auto-selected rows not completed in snapshot | - | - | - |
+| `n100m_k2048_d1024_iso_gaussian_balanced` | 8 | `clostera-dense-exact-row:8` | 0% | 0.000106% | 1x |
+| `n100m_k256_d1024_mixed_curse` | 8 | `clostera-dense-exact-random:4; clostera-dense-exact-row:4` | 0.227% | 0.472% | 2.43x |
+| `n100m_k256_d512_iso_gaussian_zipf` | 8 | `clostera-dense-exact-random:4; clostera-dense-exact-row:4` | 0.0522% | 0.246% | 2.3x |
+| `n100m_k64_d256_swiss_roll_lifted` | 8 | `clostera-dense-exact-nredo:3; clostera-dense-exact-row:2; quality+adc+nredo:2` | 0% | 2.29% | 1x |
+| `n1b_k1024_d256_hub_inducing` | 8 | `clostera-dense-exact-row:8` | 0% | 0.0791% | 1x |
+| `n1b_k256_d256_iso_gaussian_balanced` | 7 | auto-selected rows not completed in snapshot | - | - | - |
 
 ## Row-Level Examples
 
@@ -310,9 +385,9 @@ The complete row-level table is in [`benchmarks/results/readme_quality_speed_win
 | `sift-128-euclidean` `sqeuclidean` K=512 | `quality+hybrid-L16` | 421.7 / 14.9s | `quality+hybrid-L16` | 421.7 / 14.9s | `quality+hybrid-L16` | 421.7 / 14.9s |
 | `glove-100-angular` `cosine` K=512 | `quality+hybrid-L16` | 0.57518 / 12.5s | `quality+hybrid-L16` | 0.57518 / 12.5s | `quality+hybrid-L16` | 0.57518 / 12.5s |
 | `gist-960-euclidean` `sqeuclidean` K=512 | `faiss-kmeans` | 0.0011905 / 321s | `clostera-dense-exact-row` | 0.0011912 / 10.7s | `clostera-dense-exact-row` | 0.0011912 / 10.7s |
-| `n100m_k2048_d1024_iso_gaussian_balanced / iso_gaussian_balanced` `sqeuclidean` K=2048 | `clostera-dense-exact-row` | 1.0331 / 391s | `clostera-dense-exact-row` | 1.0331 / 391s | `clostera-dense-exact-row` | 1.0331 / 391s |
-| `n100m_k64_d256_swiss_roll_lifted / swiss_roll_lifted` `sqeuclidean` K=64 | `quality+adc+nredo` | 0.66469 / 400s | `quality+adc+nredo` | 0.66469 / 400s | `quality+adc+nredo` | 0.66469 / 400s |
-| `n1b_k1024_d256_hub_inducing / hub_inducing` `cosine` K=1024 | `clostera-dense-exact-row` | 6.1402e+08 / 1200s | `clostera-dense-exact-row` | 6.1402e+08 / 1200s | `clostera-dense-exact-row` | 6.1402e+08 / 1200s |
+| `n100m_k2048_d1024_iso_gaussian_balanced` `sqeuclidean` K=2048 | `clostera-dense-exact-row` | 1.0331 / 391s | `clostera-dense-exact-row` | 1.0331 / 391s | `clostera-dense-exact-row` | 1.0331 / 391s |
+| `n100m_k64_d256_swiss_roll_lifted` `sqeuclidean` K=64 | `quality+adc+nredo` | 0.66469 / 400s | `quality+adc+nredo` | 0.66469 / 400s | `quality+adc+nredo` | 0.66469 / 400s |
+| `n1b_k1024_d256_hub_inducing` `cosine` K=1024 | `clostera-dense-exact-row` | 6.1402e+08 / 1200s | `clostera-dense-exact-row` | 6.1402e+08 / 1200s | `clostera-dense-exact-row` | 6.1402e+08 / 1200s |
 
 ## Practical Notes
 
