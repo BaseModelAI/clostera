@@ -107,7 +107,7 @@
           "master_seed": 12649854,
           "max_shards": null,
           "n_total": 100000000,
-          "output_dir": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k2048_d1024_iso_gaussian_balanced",
+          "output_dir": "/benchmark/clostera/datasets/synthetic/n100m_k2048_d1024_iso_gaussian_balanced",
           "sample_size": 100000,
           "shard_size": 262144,
           "write_log_density": false,
@@ -3344,7 +3344,7 @@
       "mode": "full",
       "rows": 100000000,
       "shards": 382,
-      "source": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k2048_d1024_iso_gaussian_balanced/iso_gaussian_balanced",
+      "source": "/benchmark/clostera/datasets/synthetic/n100m_k2048_d1024_iso_gaussian_balanced/iso_gaussian_balanced",
       "true_k": 2048
     },
     "n100m_k256_d1024_mixed_curse/mixed_curse": {
@@ -3363,7 +3363,7 @@
           "master_seed": 12649854,
           "max_shards": null,
           "n_total": 100000000,
-          "output_dir": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k256_d1024_mixed_curse",
+          "output_dir": "/benchmark/clostera/datasets/synthetic/n100m_k256_d1024_mixed_curse",
           "sample_size": 100000,
           "shard_size": 262144,
           "write_log_density": false,
@@ -8681,7 +8681,7 @@
       "mode": "full",
       "rows": 100000000,
       "shards": 382,
-      "source": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k256_d1024_mixed_curse/mixed_curse",
+      "source": "/benchmark/clostera/datasets/synthetic/n100m_k256_d1024_mixed_curse/mixed_curse",
       "true_k": 256
     },
     "n100m_k256_d512_iso_gaussian_zipf/iso_gaussian_zipf": {
@@ -8700,7 +8700,7 @@
           "master_seed": 12649854,
           "max_shards": null,
           "n_total": 100000000,
-          "output_dir": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k256_d512_iso_gaussian_zipf",
+          "output_dir": "/benchmark/clostera/datasets/synthetic/n100m_k256_d512_iso_gaussian_zipf",
           "sample_size": 100000,
           "shard_size": 524288,
           "write_log_density": false,
@@ -15306,7 +15306,7 @@
       "mode": "full",
       "rows": 100000000,
       "shards": 191,
-      "source": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k256_d512_iso_gaussian_zipf/iso_gaussian_zipf",
+      "source": "/benchmark/clostera/datasets/synthetic/n100m_k256_d512_iso_gaussian_zipf/iso_gaussian_zipf",
       "true_k": 256
     },
     "n100m_k64_d256_swiss_roll_lifted/swiss_roll_lifted": {
@@ -15325,7 +15325,7 @@
           "master_seed": 12649854,
           "max_shards": null,
           "n_total": 100000000,
-          "output_dir": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k64_d256_swiss_roll_lifted",
+          "output_dir": "/benchmark/clostera/datasets/synthetic/n100m_k64_d256_swiss_roll_lifted",
           "sample_size": 100000,
           "shard_size": 1048576,
           "write_log_density": false,
@@ -23395,7 +23395,7 @@
       "mode": "full",
       "rows": 100000000,
       "shards": 96,
-      "source": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n100m_k64_d256_swiss_roll_lifted/swiss_roll_lifted",
+      "source": "/benchmark/clostera/datasets/synthetic/n100m_k64_d256_swiss_roll_lifted/swiss_roll_lifted",
       "true_k": 64
     },
     "n1b_k1024_d256_hub_inducing/hub_inducing": {
@@ -23414,7 +23414,7 @@
           "master_seed": 12649854,
           "max_shards": null,
           "n_total": 1000000000,
-          "output_dir": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n1b_k1024_d256_hub_inducing",
+          "output_dir": "/benchmark/clostera/datasets/synthetic/n1b_k1024_d256_hub_inducing",
           "sample_size": 100000,
           "shard_size": 1048576,
           "write_log_density": false,
@@ -26652,7 +26652,7 @@
       "mode": "full",
       "rows": 1000000000,
       "shards": 954,
-      "source": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n1b_k1024_d256_hub_inducing/hub_inducing",
+      "source": "/benchmark/clostera/datasets/synthetic/n1b_k1024_d256_hub_inducing/hub_inducing",
       "true_k": 1024
     },
     "n1b_k256_d256_iso_gaussian_balanced/iso_gaussian_balanced": {
@@ -26671,7 +26671,7 @@
           "master_seed": 12649854,
           "max_shards": null,
           "n_total": 1000000000,
-          "output_dir": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n1b_k256_d256_iso_gaussian_balanced",
+          "output_dir": "/benchmark/clostera/datasets/synthetic/n1b_k256_d256_iso_gaussian_balanced",
           "sample_size": 100000,
           "shard_size": 1048576,
           "write_log_density": false,
@@ -29449,7 +29449,7 @@
       "mode": "full",
       "rows": 1000000000,
       "shards": 954,
-      "source": "/home/jack.dabrowski/data/clostera/datasets/synthetic/n1b_k256_d256_iso_gaussian_balanced/iso_gaussian_balanced",
+      "source": "/benchmark/clostera/datasets/synthetic/n1b_k256_d256_iso_gaussian_balanced/iso_gaussian_balanced",
       "true_k": 256
     }
   },
@@ -29720,7 +29720,7 @@
   "simd_mode": "auto",
   "simd_runtime": "avx512",
   "started_utc": "2026-04-28T20:44:29Z",
-  "synthetic_root": "/home/jack.dabrowski/data/clostera/datasets/synthetic",
+  "synthetic_root": "/benchmark/clostera/datasets/synthetic",
   "thread_budget": 64,
   "threads": {
     "blas": 64,

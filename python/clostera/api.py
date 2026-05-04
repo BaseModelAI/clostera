@@ -90,9 +90,7 @@ _CLUSTERER_ALGORITHM_ALIASES = {
 
 _CLUSTERER_METRIC_DESCRIPTIONS = {
     "l2": "Squared Euclidean / L2 clustering objective.",
-    "euclidean": "Alias for the squared Euclidean / L2 clustering objective.",
-    "cosine": "Cosine-similarity clustering objective; vectors are normalized before fitting and prediction.",
-    "cosine-similarity": "Alias for the cosine-similarity clustering objective.",
+    "cos": "Cosine-similarity clustering objective; vectors are normalized before fitting and prediction.",
 }
 
 
@@ -218,7 +216,7 @@ def _validate_metric(value: str) -> str:
     normalized = aliases.get(normalized, normalized)
     if normalized not in {"sqeuclidean", "cosine"}:
         raise ValueError(
-            "metric must be one of 'l2'/'euclidean' or 'cosine'/'cosine-similarity'"
+            "metric must be one of 'l2'/'euclidean' or 'cos'/'cosine'/'cosine-similarity'"
         )
     return normalized
 

@@ -61,15 +61,6 @@ benchmarks = [
   "torchvision>=0.19",
   "transformers>=4.45",
 ]
-notebook = [
-  "ipykernel>=6.29",
-  "jupyterlab>=4.2",
-  "matplotlib>=3.9",
-  "nbformat>=5.10",
-  "pandas>=2.2",
-  "scikit-learn>=1.5",
-]
-
 [tool.maturin]
 python-source = "python"
 module-name = "clostera._clostera"

@@ -38,7 +38,7 @@
   "datasets": [
     {
       "dataset": "ag-news",
-      "dataset_dir": "/home/jack.dabrowski/data/clostera/datasets/labeled/ag-news",
+      "dataset_dir": "/benchmark/clostera/datasets/labeled/ag-news",
       "manifest": {
         "dataset": "ag-news",
         "source": "hf://ag_news",
@@ -49,7 +49,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "9279f81431391518",
         "class_names": null
       },

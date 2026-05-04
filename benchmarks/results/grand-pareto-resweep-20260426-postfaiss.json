@@ -282,7 +282,7 @@
     "fashion-mnist": {
       "dataset": "fashion-mnist",
       "kind": "labeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist",
+      "source": "/benchmark/clostera/datasets/labeled/fashion-mnist",
       "manifest": {
         "dataset": "fashion-mnist",
         "source": "fashion-mnist",
@@ -293,7 +293,7 @@
         "embedding_revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
         "embedding_backend": "transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": null
       },
       "true_k": 10,
@@ -90541,7 +90541,7 @@
     "20newsgroups": {
       "dataset": "20newsgroups",
       "kind": "labeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/labeled/20newsgroups",
+      "source": "/benchmark/clostera/datasets/labeled/20newsgroups",
       "manifest": {
         "dataset": "20newsgroups",
         "source": "sklearn.datasets.fetch_20newsgroups",
@@ -90552,7 +90552,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "1af1f32d006af7b26ddcca31ac65dba1d24d9e8abc5555255236dd428523250a",
         "class_names": [
           "alt.atheism",
@@ -180822,7 +180822,7 @@
     "ag-news": {
       "dataset": "ag-news",
       "kind": "labeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/labeled/ag-news",
+      "source": "/benchmark/clostera/datasets/labeled/ag-news",
       "manifest": {
         "dataset": "ag-news",
         "source": "hf://ag_news",
@@ -180833,7 +180833,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "9279f81431391518",
         "class_names": null
       },
@@ -271082,7 +271082,7 @@
     "dbpedia-14": {
       "dataset": "dbpedia-14",
       "kind": "labeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/labeled/dbpedia-14",
+      "source": "/benchmark/clostera/datasets/labeled/dbpedia-14",
       "manifest": {
         "dataset": "dbpedia-14",
         "source": "hf://dbpedia_14",
@@ -271093,7 +271093,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "dd2f26a21fc78fba",
         "class_names": null
       },
@@ -361342,7 +361342,7 @@
     "cifar100": {
       "dataset": "cifar100",
       "kind": "labeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/labeled/cifar100",
+      "source": "/benchmark/clostera/datasets/labeled/cifar100",
       "manifest": {
         "dataset": "cifar100",
         "source": "cifar100",
@@ -361353,7 +361353,7 @@
         "embedding_revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
         "embedding_backend": "transformers",
         "normalized_l2": true,
-        "cache_root": "/data/jack.dabrowski/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": null
       },
       "true_k": 100,
@@ -451601,10 +451601,10 @@
     "sift-128-euclidean": {
       "dataset": "sift-128-euclidean",
       "kind": "ann-unlabeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/ann/sift-128-euclidean.hdf5",
+      "source": "/benchmark/clostera/datasets/ann/sift-128-euclidean.hdf5",
       "manifest": {
         "dataset": "sift-128-euclidean",
-        "path": "/data/jack.dabrowski/clostera/datasets/ann/sift-128-euclidean.hdf5",
+        "path": "/benchmark/clostera/datasets/ann/sift-128-euclidean.hdf5",
         "rows": 1000000,
         "dim": 128,
         "native_metric": "euclidean",
@@ -504670,10 +504670,10 @@
     "glove-100-angular": {
       "dataset": "glove-100-angular",
       "kind": "ann-unlabeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/ann/glove-100-angular.hdf5",
+      "source": "/benchmark/clostera/datasets/ann/glove-100-angular.hdf5",
       "manifest": {
         "dataset": "glove-100-angular",
-        "path": "/data/jack.dabrowski/clostera/datasets/ann/glove-100-angular.hdf5",
+        "path": "/benchmark/clostera/datasets/ann/glove-100-angular.hdf5",
         "rows": 1183514,
         "dim": 100,
         "native_metric": "angular",
@@ -557739,10 +557739,10 @@
     "gist-960-euclidean": {
       "dataset": "gist-960-euclidean",
       "kind": "ann-unlabeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/ann/gist-960-euclidean.hdf5",
+      "source": "/benchmark/clostera/datasets/ann/gist-960-euclidean.hdf5",
       "manifest": {
         "dataset": "gist-960-euclidean",
-        "path": "/data/jack.dabrowski/clostera/datasets/ann/gist-960-euclidean.hdf5",
+        "path": "/benchmark/clostera/datasets/ann/gist-960-euclidean.hdf5",
         "rows": 1000000,
         "dim": 960,
         "native_metric": "euclidean",

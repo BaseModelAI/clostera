@@ -38,7 +38,7 @@
   "datasets": [
     {
       "dataset": "20newsgroups",
-      "dataset_dir": "/home/jack.dabrowski/data/clostera/datasets/labeled/20newsgroups",
+      "dataset_dir": "/benchmark/clostera/datasets/labeled/20newsgroups",
       "manifest": {
         "dataset": "20newsgroups",
         "source": "sklearn.datasets.fetch_20newsgroups",
@@ -49,7 +49,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "1af1f32d006af7b26ddcca31ac65dba1d24d9e8abc5555255236dd428523250a",
         "class_names": [
           "alt.atheism",

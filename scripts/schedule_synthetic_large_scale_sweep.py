@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_REPO = Path("/data/jack.dabrowski/clostera/repo")
-DEFAULT_SYNTHETIC_ROOT = Path("/home/jack.dabrowski/data/clostera/datasets/synthetic")
-DEFAULT_RESULTS = Path("/data/jack.dabrowski/clostera/results")
-DEFAULT_LOGS = Path("/data/jack.dabrowski/clostera/logs")
-DEFAULT_TMP = Path("/data/jack.dabrowski/clostera/tmp")
+DEFAULT_REPO = Path("/benchmark/clostera/repo")
+DEFAULT_SYNTHETIC_ROOT = Path("/benchmark/clostera/datasets/synthetic")
+DEFAULT_RESULTS = Path("/benchmark/clostera/results")
+DEFAULT_LOGS = Path("/benchmark/clostera/logs")
+DEFAULT_TMP = Path("/benchmark/clostera/tmp")
 
 DEFAULT_VARIANTS = ",".join(
     [
@@ -165,8 +165,8 @@ def main() -> None:
 set -euo pipefail
 cd {shlex.quote(str(args.repo))}
 mkdir -p {shlex.quote(str(args.results_dir))} {shlex.quote(str(args.logs_dir))} {shlex.quote(str(scratch_dir))}
-if [ -f '/data/jack.dabrowski/clostera/venv/bin/activate' ]; then
-  source '/data/jack.dabrowski/clostera/venv/bin/activate'
+if [ -f '/benchmark/clostera/venv/bin/activate' ]; then
+  source '/benchmark/clostera/venv/bin/activate'
 fi
 if [ -f "$HOME/.cargo/env" ]; then
   source "$HOME/.cargo/env"

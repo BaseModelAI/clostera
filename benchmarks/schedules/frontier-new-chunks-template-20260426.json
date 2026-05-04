@@ -1,13 +1,13 @@
 {
   "label": "frontier-new-chunks-template-20260426",
   "created_at_utc": "2026-04-25T22:17:24.914918+00:00",
-  "host": "szymon3",
+  "host": "benchmark-host",
   "threads": 128,
   "taskset": "0-127",
-  "repo": "/data/jack.dabrowski/clostera/repo",
-  "dataset_root": "/data/jack.dabrowski/clostera/datasets/labeled",
-  "results_root": "/data/jack.dabrowski/clostera/results",
-  "logs_root": "/data/jack.dabrowski/clostera/logs",
+  "repo": "/benchmark/clostera/repo",
+  "dataset_root": "/benchmark/clostera/datasets/labeled",
+  "results_root": "/benchmark/clostera/results",
+  "logs_root": "/benchmark/clostera/logs",
   "implemented_jobs": [
     {
       "name": "frontier-new-chunks-template-20260426-auto",
@@ -28,7 +28,7 @@
         "quality+adc+pq4-fastscan-lut-cluster",
         "quality+hybrid-L4+pq4-fastscan-lut-cluster"
       ],
-      "command": "cd /data/jack.dabrowski/clostera/repo && TMPDIR=/data/jack.dabrowski/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=auto VIRTUAL_ENV=/data/jack.dabrowski/clostera/venv PATH=/data/jack.dabrowski/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/fashion-mnist --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/20newsgroups --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/ag-news --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/dbpedia-14 --dataset-dir /data/jack.dabrowski/clostera/datasets/labeled/cifar100 --output-json /data/jack.dabrowski/clostera/results/frontier-new-chunks-template-20260426-auto.json --hardware-profile /data/jack.dabrowski/clostera/results/frontier-new-chunks-template-20260426-auto.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode auto --variants quality+adc+coreset,quality+hybrid-exact,quality+hybrid-exact+flash,quality+hybrid-exact+pdx,quality+hybrid-exact+pdx-prune,quality+adc+pq4-fastscan-lut-cluster,quality+hybrid-L4+pq4-fastscan-lut-cluster > /data/jack.dabrowski/clostera/logs/frontier-new-chunks-template-20260426-auto.log 2>&1"
+      "command": "cd /benchmark/clostera/repo && TMPDIR=/benchmark/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=auto VIRTUAL_ENV=/benchmark/clostera/venv PATH=/benchmark/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /benchmark/clostera/datasets/labeled/fashion-mnist --dataset-dir /benchmark/clostera/datasets/labeled/20newsgroups --dataset-dir /benchmark/clostera/datasets/labeled/ag-news --dataset-dir /benchmark/clostera/datasets/labeled/dbpedia-14 --dataset-dir /benchmark/clostera/datasets/labeled/cifar100 --output-json /benchmark/clostera/results/frontier-new-chunks-template-20260426-auto.json --hardware-profile /benchmark/clostera/results/frontier-new-chunks-template-20260426-auto.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode auto --variants quality+adc+coreset,quality+hybrid-exact,quality+hybrid-exact+flash,quality+hybrid-exact+pdx,quality+hybrid-exact+pdx-prune,quality+adc+pq4-fastscan-lut-cluster,quality+hybrid-L4+pq4-fastscan-lut-cluster > /benchmark/clostera/logs/frontier-new-chunks-template-20260426-auto.log 2>&1"
     }
   ],
   "future_lanes": [

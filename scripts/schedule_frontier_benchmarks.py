@@ -98,13 +98,13 @@ FUTURE_LANES = [
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Generate szymon3 frontier benchmark run plans.")
-    parser.add_argument("--repo", type=Path, default=Path("/data/jack.dabrowski/clostera/repo"))
-    parser.add_argument("--dataset-root", type=Path, default=Path("/data/jack.dabrowski/clostera/datasets/labeled"))
-    parser.add_argument("--results-root", type=Path, default=Path("/data/jack.dabrowski/clostera/results"))
-    parser.add_argument("--logs-root", type=Path, default=Path("/data/jack.dabrowski/clostera/logs"))
-    parser.add_argument("--tmp-root", type=Path, default=Path("/data/jack.dabrowski/clostera/tmp"))
-    parser.add_argument("--venv", type=Path, default=Path("/data/jack.dabrowski/clostera/venv"))
+    parser = argparse.ArgumentParser(description="Generate benchmark-host frontier benchmark run plans.")
+    parser.add_argument("--repo", type=Path, default=Path("/benchmark/clostera/repo"))
+    parser.add_argument("--dataset-root", type=Path, default=Path("/benchmark/clostera/datasets/labeled"))
+    parser.add_argument("--results-root", type=Path, default=Path("/benchmark/clostera/results"))
+    parser.add_argument("--logs-root", type=Path, default=Path("/benchmark/clostera/logs"))
+    parser.add_argument("--tmp-root", type=Path, default=Path("/benchmark/clostera/tmp"))
+    parser.add_argument("--venv", type=Path, default=Path("/benchmark/clostera/venv"))
     parser.add_argument("--output-dir", type=Path, default=Path("benchmarks/schedules"))
     parser.add_argument("--label", type=str, default="")
     parser.add_argument("--datasets", type=str, default=",".join(DEFAULT_DATASETS))
@@ -205,7 +205,7 @@ def main() -> None:
     schedule: dict[str, Any] = {
         "label": label,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "host": "szymon3",
+        "host": "benchmark-host",
         "threads": args.threads,
         "taskset": args.taskset,
         "repo": str(args.repo),

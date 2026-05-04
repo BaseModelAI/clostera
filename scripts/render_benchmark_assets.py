@@ -103,7 +103,7 @@ def cluster_cmap(cluster_count: int) -> plt.matplotlib.colors.ListedColormap:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Render static benchmark figures for README and notebook usage.")
+    parser = argparse.ArgumentParser(description="Render static benchmark figures for README usage.")
     parser.add_argument("--suite-json", type=Path, required=True)
     parser.add_argument("--large-json", type=Path, required=True)
     parser.add_argument("--k-sweep-json", type=Path, required=True)

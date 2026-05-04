@@ -263,10 +263,10 @@
     "gist-960-euclidean": {
       "dataset": "gist-960-euclidean",
       "kind": "ann-unlabeled",
-      "source": "/data/jack.dabrowski/clostera/datasets/ann/gist-960-euclidean.hdf5",
+      "source": "/benchmark/clostera/datasets/ann/gist-960-euclidean.hdf5",
       "manifest": {
         "dataset": "gist-960-euclidean",
-        "path": "/data/jack.dabrowski/clostera/datasets/ann/gist-960-euclidean.hdf5",
+        "path": "/benchmark/clostera/datasets/ann/gist-960-euclidean.hdf5",
         "rows": 1000000,
         "dim": 960,
         "native_metric": "euclidean",

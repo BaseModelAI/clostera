@@ -112,7 +112,7 @@ def parse_args() -> argparse.Namespace:
             "are used only when --mode smoke is selected."
         )
     )
-    parser.add_argument("--synthetic-root", type=Path, default=Path("/home/jack.dabrowski/data/clostera/datasets/synthetic"))
+    parser.add_argument("--synthetic-root", type=Path, default=Path("/benchmark/clostera/datasets/synthetic"))
     parser.add_argument("--dataset-dir", type=Path, action="append", default=[])
     parser.add_argument("--output-json", type=Path, required=True)
     parser.add_argument("--hardware-profile", type=Path)

@@ -38,7 +38,7 @@
   "datasets": [
     {
       "dataset": "fashion-mnist",
-      "dataset_dir": "/home/jack.dabrowski/data/clostera/datasets/labeled/fashion-mnist",
+      "dataset_dir": "/benchmark/clostera/datasets/labeled/fashion-mnist",
       "manifest": {
         "dataset": "fashion-mnist",
         "source": "fashion-mnist",
@@ -49,7 +49,7 @@
         "embedding_revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
         "embedding_backend": "transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": null
       },
       "num_subquantizers": 32,

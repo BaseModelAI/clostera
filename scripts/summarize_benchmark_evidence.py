@@ -88,6 +88,22 @@ def display_dataset_name(name: str) -> str:
     return name.split("/", 1)[0]
 
 
+def display_metric_name(metric: str) -> str:
+    if metric in {"sqeuclidean", "l2", "euclidean", "squared-l2"}:
+        return "l2"
+    if metric in {"cosine", "cos", "cosine-similarity", "cosine-sim"}:
+        return "cos"
+    return metric
+
+
+def display_score_metric_name(metric: str) -> str:
+    return (
+        metric.replace("sqeuclidean", "l2")
+        .replace("cosine", "cos")
+        .replace("cluster_cos_loss", "cos_loss")
+    )
+
+
 def score_for(kind: str, metric: str, row: dict[str, Any]) -> tuple[str, str, float] | tuple[None, None, None]:
     if kind == "real":
         value = scalar(row.get("v_measure"))
@@ -198,7 +214,7 @@ def collect_candidates() -> tuple[dict[tuple[Any, ...], dict[str, dict[str, Any]
                 "dim": dim,
                 "true_k": dataset.get("true_k"),
                 "k_grid": ",".join(str(k) for k in dataset.get("k_grid", [])),
-                "metrics": ",".join(dataset.get("metrics", {}).keys()),
+                "metrics": ",".join(display_metric_name(metric) for metric in dataset.get("metrics", {}).keys()),
             }
             for metric, metric_payload in dataset.get("metrics", {}).items():
                 for section in ("clostera", "faiss"):
@@ -233,7 +249,7 @@ def collect_candidates() -> tuple[dict[tuple[Any, ...], dict[str, dict[str, Any]
             "dim": dim,
             "true_k": dataset.get("true_k"),
             "k_grid": ",".join(str(k) for k in dataset.get("k_grid", [])),
-            "metrics": ",".join(dataset.get("metrics", {}).keys()),
+            "metrics": ",".join(display_metric_name(metric) for metric in dataset.get("metrics", {}).keys()),
         }
         for metric, metric_payload in dataset.get("metrics", {}).items():
             for section in ("clostera", "faiss"):
@@ -287,7 +303,7 @@ def choose_rows(candidates: dict[tuple[Any, ...], dict[str, dict[str, Any]]]) ->
                 "variant": "",
                 "time": math.nan,
                 "score": math.nan,
-                "score_metric": best["score_metric"],
+                "score_metric": display_score_metric_name(str(best["score_metric"])),
                 "direction": best["direction"],
             }
 
@@ -297,9 +313,9 @@ def choose_rows(candidates: dict[tuple[Any, ...], dict[str, dict[str, Any]]]) ->
                 "kind": kind,
                 "N_vectors": row_count,
                 "vector_dim": dim,
-                "metric": metric,
+                "metric": display_metric_name(str(metric)),
                 "K": k,
-                "score_metric": best["score_metric"],
+                "score_metric": display_score_metric_name(str(best["score_metric"])),
                 "score_direction": best["direction"],
                 "candidate_count": len(variants),
                 "best_quality_variant": best["variant"],

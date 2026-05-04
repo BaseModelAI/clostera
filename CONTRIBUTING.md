@@ -34,7 +34,7 @@ python scripts/benchmark_suite.py \
 ## Release workflow
 
 1. Update benchmark artifacts if the public performance story changed.
-2. Ensure `README.md`, the notebook, and `benchmarks/results/*.json` agree with the current implementation.
+2. Ensure `README.md` and `benchmarks/results/*.json` agree with the current implementation.
 3. Tag the release as `vX.Y.Z`.
 4. Push the tag to trigger `.github/workflows/release.yml`.
 5. Verify the uploaded GitHub release artifacts and the published PyPI files.

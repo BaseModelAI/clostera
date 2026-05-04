@@ -191,10 +191,11 @@ def test_clusterer_exposes_supported_metrics() -> None:
     metrics = clostera.available_metrics()
 
     assert metrics == clostera.Clusterer.available_metrics()
-    assert set(metrics) == {"l2", "euclidean", "cosine", "cosine-similarity"}
+    assert set(metrics) == {"l2", "cos"}
 
     assert clostera.Clusterer(k=4, metric="l2").metric == "sqeuclidean"
     assert clostera.Clusterer(k=4, metric="euclidean").metric == "sqeuclidean"
+    assert clostera.Clusterer(k=4, metric="cos").metric == "cosine"
     assert clostera.Clusterer(k=4, metric="cosine-similarity").metric == "cosine"
     with pytest.raises(ValueError, match="metric must be"):
         clostera.Clusterer(k=4, metric="manhattan")

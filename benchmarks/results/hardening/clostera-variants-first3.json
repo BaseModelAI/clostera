@@ -31,7 +31,7 @@
         "embedding_revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
         "embedding_backend": "transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": null
       },
       "rows": 70000,
@@ -1101,7 +1101,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "1af1f32d006af7b26ddcca31ac65dba1d24d9e8abc5555255236dd428523250a",
         "class_names": [
           "alt.atheism",
@@ -2193,7 +2193,7 @@
         "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
         "embedding_backend": "sentence-transformers",
         "normalized_l2": true,
-        "cache_root": "/home/jack.dabrowski/data/clostera/cache/datasets",
+        "cache_root": "/benchmark/clostera/cache/datasets",
         "raw_fingerprint": "9279f81431391518",
         "class_names": null
       },
