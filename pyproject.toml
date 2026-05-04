@@ -4,14 +4,14 @@ build-backend = "maturin"
 
 [project]
 name = "clostera"
-version = "1.0.4"
-description = "Modern Rust rewrite of the original pqkmeans project for large-scale clustering with numpy and parquet workflows"
+version = "1.0.5"
+description = "Rust-native high-performance clustering for large vector datasets with NumPy and parquet workflows"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Jacek Dąbrowski", email = "ponythewhite@gmail.com" }]
 maintainers = [{ name = "BaseModelAI" }]
-keywords = ["clustering", "product-quantization", "pqkmeans", "vector-search", "rust", "parquet"]
+keywords = ["clustering", "product-quantization", "vector-search", "rust", "parquet"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",

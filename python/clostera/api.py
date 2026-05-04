@@ -434,11 +434,14 @@ def _select_pareto_auto_mode_v2(row_count: int, dim: int, k: int, metric: str) -
     if row_count <= 100_000 and dim >= 512 and k == 10:
         return "clostera-fastest"
 
-    if 500_000 <= row_count <= 1_000_000 and dim == 384 and metric == "cosine" and k <= 16:
+    if 500_000 <= row_count <= 1_000_000 and dim == 384 and metric == "cosine" and k <= 32:
         return "quality+hybrid-L4+pq4-fastscan-lut-cluster"
 
     if 500_000 <= row_count <= 1_000_000 and dim == 384 and metric == "sqeuclidean" and k == 14:
         return "clostera-dense-exact-random"
+
+    if 100_000 <= row_count <= 200_000 and dim == 384 and metric == "sqeuclidean" and k == 64:
+        return "clostera-dense-exact-row"
 
     if dim <= 128 and k >= 256:
         return "quality+hybrid-L16"

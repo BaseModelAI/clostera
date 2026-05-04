@@ -1,798 +1,383 @@
-# clostera: The Billion-Vector Resurrection
+# Clostera
 
-<p align="center">
-  <img src="docs/assets/clostera_hero.png" alt="clostera benchmark summary" width="100%">
-</p>
-
-**They told you that clustering massive high-dimensional vector collections on a single machine was a fool's errand. They said you needed a cluster, a distributed headache, and a cloud bill large enough to ruin your week. They were wrong.**
-
-`clostera` is a from-scratch Rust rebuild of <a href="https://github.com/DwangoMediaVillage/pqkmeans">the original `pqkmeans` repository</a>, aimed at the workloads that made that project exciting in the first place: extremely large vector collections, high dimensionality, single-machine practicality, and performance that is measured rather than hoped for.
-
-This is not a thin wrapper around old code. It is a modern rewrite with a new Rust core, a NumPy-first Python layer, parquet and out-of-core workflows, deterministic benchmarks, automatic algorithm selection for a supplied `K`, Apple Silicon support, and wheels that install like a normal Python package.
-
-<p align="center">
-  <code>Rust core</code> • <code>Rayon</code> • <code>OpenBLAS/LAPACK</code> • <code>AVX2/SSE</code> • <code>Apple Silicon NEON</code> • <code>NumPy + parquet</code> • <code>manylinux + macOS wheels</code>
-</p>
+Rust-native clustering for large vector datasets. The public API is deliberately small: pass vectors, pass `K`, pass the metric, and either let `algorithm="auto"` choose a backend from benchmark-derived rules or select a concrete backend by name.
 
 ```bash
 pip install clostera
 ```
-
-<details>
-<summary>Why billion-scale clustering?</summary>
-
-The short answer is that it is genuinely useful. If you work with embeddings, recommendations, retrieval, representation learning, semantic search, or large behavioral datasets, clustering at very large scale is not academic theater. It is operationally important.
-
-But for 🦋 `clostera`, that is only part of the story.
-
-The deeper reason is historical and conceptual. The extreme efficiency and mathematical elegance of the original [`pqkmeans`](https://github.com/DwangoMediaVillage/pqkmeans) algorithm indirectly helped inspire the development of [EMDE](https://arxiv.org/abs/2006.01894), and later a much stronger internal family of TREMDE algorithms. Together with internal proprietary evolutions of 🦋 [Cleora](https://github.com/BaseModelAI/cleora), those ideas form a major part of the conceptual foundation behind Synerise's flagship product, [BaseModel.AI](https://basemodel.ai), developed by [Synerise](https://synerise.com).
-
-That is why this rewrite exists. The original project mattered. It influenced real systems, real products, and real lines of research. Left unmaintained, it deserved a modern successor: faster, cleaner, easier to install, easier to use, and built for current hardware instead of the past.
-
-</details>
-
-<details>
-<summary>Origins of the Clostera name</summary>
-
-At Synerise, we have a tradition of finding algorithmic inspiration in the natural world, specifically, the quiet, hyper-efficient mechanics of the moth.
-
-Just as we look to 🦋 [Cleora](https://github.com/BaseModelAI/cleora) to capture the geometry and distance calculations of our hyperspherical embeddings, we turned to the **🦋 Clostera** moth to represent the colossal mechanics of billion-scale clustering.
-
-In taxonomy, *🦋 Clostera* is a genus of prominent moths known for their robust build and rapid flight. But the true magic lies in the origin of the name. Derived from the ancient Greek word *klostir* (κλωστήρ), "🦋 Clostera" literally translates to **the spindle**.
-
-A spindle's sole purpose is to take raw, chaotic, disconnected fibers and rapidly rotate them, pulling them tightly around a central core to spin them into structured, organized threads.
-
-In machine learning, your billion-scale dataset is that chaotic fleece.
-
-**🦋 Clostera** is your algorithmic spindle. It acts as a high-speed rotational force, drawing billions of isolated vectors toward a shared center of mass, the centroid. It takes the noise, finds the pattern, and binds your scattered data into structured clusters.
-
-Fast, robust, and mathematically grounded. Welcome to the **🦋 Clostera** era.
-
-</details>
-
-## ⚡️ Quick Start: It just works
-
-### The zero-tuning path
 
 ```python
 import numpy as np
 import clostera
 
 vectors = np.load("vectors.npy").astype(np.float32)
-clusterer = clostera.Clusterer(k=256, metric="euclidean")  # K = number of clusters
+
+clusterer = clostera.Clusterer(
+    k=256,
+    metric="euclidean",      # also: "l2", "cosine", "cosine-similarity"
+    algorithm="auto",
+)
 labels = clusterer.fit_transform(vectors)
 
-print(clusterer.algorithm_)  # selected concrete algorithm
+print(clusterer.algorithm_)  # concrete backend selected by auto
 ```
 
-That is the default story: one object, raw vectors in, labels out. You supply `K` and `metric`, and `algorithm="auto"` chooses the concrete backend from `{N, D, K, metric}`.
+Clostera is a Python package with a Rust core. The Python layer is a thin NumPy/parquet interface; the clustering kernels, product quantization, dense exact paths, hybrid refinement paths, and parallel reductions live in Rust.
 
-### Pick any exposed algorithm
+## API Contract
+
+`Clusterer` requires three decisions:
+
+| Required input | Meaning |
+| --- | --- |
+| `vectors` | NumPy array, parquet path, or compatible array-like input |
+| `k` | The requested number of clusters. Auto-K is intentionally disabled. |
+| `metric` | `"l2"` / `"euclidean"` or `"cosine"` / `"cosine-similarity"` |
+
+Then choose one:
+
+| `algorithm` | Meaning |
+| --- | --- |
+| `"auto"` | Static selector using only `N`, `D`, `K`, and `metric`. It does not inspect labels or calibration scores. |
+| concrete name | Any backend returned by `clostera.available_algorithms()` |
 
 ```python
 print(clostera.available_metrics())
 print(clostera.available_algorithms())
 
 clusterer = clostera.Clusterer(
-    k=256,
-    metric="euclidean",
-    algorithm="clostera-dense-exact-row",
+    k=512,
+    metric="cosine",
+    algorithm="quality+hybrid-L16",
 )
-labels = clusterer.fit_transform(vectors)
 ```
 
-The contract is explicit: provide the dataset, `K`, and metric, then either keep `algorithm="auto"` or choose one of the algorithms returned by `clostera.available_algorithms()`.
+The exposed high-level algorithms are fixed names, not template parameters:
 
-### Out-of-core from parquet
+```text
+auto
+clostera-default
+clostera-fastest
+clostera-dense-exact-row
+clostera-dense-exact-random
+clostera-dense-exact-nredo
+quality+adc
+quality+adc+nredo
+quality+adc+coreset
+quality+adc+pq4-fastscan
+quality+adc+pq4-fastscan-lut-cluster
+quality+hybrid-L2
+quality+hybrid-L4
+quality+hybrid-L8
+quality+hybrid-L16
+quality+hybrid-L4+pq4-fastscan-lut-cluster
+```
+
+## What Auto Does
+
+The current selector is intentionally simple and auditable. It was chosen from completed benchmark rows, not by peeking at labels at runtime.
 
 ```python
-clusterer = clostera.Clusterer(k=256, metric="cosine-similarity")
-labels = clusterer.fit_transform("vectors.parquet")
+def auto_backend(N, D, K, metric):
+    if N <= 4_096:
+        if K <= 8:
+            return "clostera-dense-exact-nredo"
+        if 32 < K <= 200:
+            return "clostera-dense-exact-random"
+        return "clostera-dense-exact-row"
+
+    if N >= 10_000_000 and D <= 256:
+        if metric == "euclidean" and 32 <= K <= 64:
+            return "quality+adc+nredo"
+        if metric == "cosine" and K == 64:
+            return "clostera-default"
+        if 32 <= K <= 128:
+            return "clostera-dense-exact-nredo"
+
+    if metric == "euclidean" and K <= 2:
+        return "quality+adc+coreset"
+    if K <= 8:
+        return "clostera-dense-exact-nredo"
+    if N <= 100_000 and D >= 512 and K == 10:
+        return "clostera-fastest"
+    if 500_000 <= N <= 1_000_000 and D == 384 and metric == "cosine" and K <= 32:
+        return "quality+hybrid-L4+pq4-fastscan-lut-cluster"
+    if 500_000 <= N <= 1_000_000 and D == 384 and metric == "euclidean" and K == 14:
+        return "clostera-dense-exact-random"
+    if 100_000 <= N <= 200_000 and D == 384 and metric == "euclidean" and K == 64:
+        return "clostera-dense-exact-row"
+    if D <= 128 and K >= 256:
+        return "quality+hybrid-L16"
+    if 32 < K <= 200:
+        return "clostera-dense-exact-random"
+    return "clostera-dense-exact-row"
 ```
 
-If the original float vectors do not fit comfortably in RAM, add `max_ram_bytes=...`. If they do fit, you do not need to think about it.
+On the committed benchmark snapshot, the selected `auto` backend has an available measured row for 130 dataset/metric/K cells. It is within 2.5% of the best measured quality score on all 130 cells. Median quality gap is 0.037%; median speedup versus the best-quality row is 2.69x. Seven additional synthetic cells are present in the raw data but the auto-selected backend had not completed in the snapshot, so they are not counted in that auto summary.
 
-## ⚡️ The Miracle of 30.8x: Bending Time
+The raw benchmark JSON records Clostera 1.0.4 because those runs produced the evidence used here. Version 1.0.5 packages the API, selector, and documentation updates derived from those runs.
 
-The original repository proved a powerful idea: by clustering in PQ code space instead of dense float space, single-machine clustering suddenly stops sounding ridiculous. That idea aged well. The surrounding implementation did not.
+## Benchmark Policy
 
-`clostera` asks the obvious follow-up question:
+The benchmark section is intentionally specific because vague benchmark claims are not useful.
 
-> what happens if you rebuild the original `pqkmeans` project properly for modern hardware and modern Python workflows?
+Raw result files:
 
-On the committed deterministic `10M x 2048` checkpoint, the answer is not subtle.
+| File | Purpose |
+| --- | --- |
+| [`benchmarks/results/grand-pareto-resweep-20260426-postfaiss.json`](benchmarks/results/grand-pareto-resweep-20260426-postfaiss.json) | Full real labeled + ANN sweep, including Clostera and FAISS rows. |
+| [`benchmarks/results/gist-unlocked-exact-20260427.json`](benchmarks/results/gist-unlocked-exact-20260427.json) | Additional exact-mode GIST rows. |
+| [`benchmarks/results/synthetic-large-scale-pareto-20260427.json`](benchmarks/results/synthetic-large-scale-pareto-20260427.json) | Large synthetic full-shard sweep snapshot. The synthetic sweep is long-running; tables below use completed rows only. |
+| [`benchmarks/results/readme_quality_speed_winners_20260504.csv`](benchmarks/results/readme_quality_speed_winners_20260504.csv) | Row-level best-quality, 2.5%-quality/1.5x-speed winner, and auto comparison table. |
+| [`benchmarks/results/readme_auto_vs_quality_summary_20260504.csv`](benchmarks/results/readme_auto_vs_quality_summary_20260504.csv) | Per-dataset summary used in this README. |
+| [`benchmarks/results/readme_dataset_matrix_20260504.csv`](benchmarks/results/readme_dataset_matrix_20260504.csv) | Dataset sizes, dimensions, metrics, and tested K values. |
 
-| Metric (`10M x 2048`) | original | `clostera-fastest` | `clostera-quality` |
-| --- | ---: | ---: | ---: |
-| Encode time | `222.94s` | `7.24s` | `131.34s` |
-| Cluster time | `80.19s` | `4.50s` | `4.39s` |
-| Reconstruction MSE | `0.15160` | `0.12354` | `0.05494` |
-| Purity | `0.6573` | `1.0000` | `1.0000` |
+Scoring rules:
 
-That means:
+| Dataset family | Primary quality score in README tables |
+| --- | --- |
+| Real labeled datasets | V-measure, higher is better. V-measure is the harmonic mean of homogeneity and completeness. |
+| ANN datasets without labels | L2 uses cluster MSE, lower is better. Cosine uses assigned-center cosine similarity, higher is better. |
+| Large synthetic datasets | L2 uses full cluster MSE, lower is better. Cosine uses full cosine loss, lower is better. Labels and label metrics are retained in the raw JSON for separate analysis. |
 
-- `30.8x` faster encoding than the original implementation on the headline checkpoint.
-- `17.8x` faster clustering on the same full-core run.
-- Better clustering quality even on the fastest path.
-- A quality-first OPQ mode that dramatically lowers reconstruction error when fidelity matters more than raw throughput.
+The "quality-speed winner" is selected per `(dataset, metric, K)` as follows: start with the best measured quality row; if one or more rows are within 2.5% of that score and at least 1.5x faster, choose the fastest such row. Otherwise keep the best-quality row.
 
-<p align="center">
-  <img src="docs/assets/benchmark_large_scale_10m.png" alt="10M by 2048 benchmark figure" width="100%">
-</p>
+## Hardware and Execution Controls
 
-## 💾 The Alchemy of Memory: Zero-RAM Scaling
+All reported rows below ran on `szymon3` with both Clostera and FAISS capped to the same 64-core budget.
 
-At billion-vector scale, the algorithm is only half the story. Memory movement is usually the real bottleneck.
+| Component | Value |
+| --- | --- |
+| CPU | AMD EPYC 9575F 64-Core Processor |
+| Machine cores | 128 physical, 256 logical |
+| Benchmark affinity | `taskset -c 0-63` |
+| RAM | 2267 GiB, 5600 MT/s |
+| OS | Linux 6.8.0-106-generic |
+| Storage | `/data`, 28 TB volume |
+| CPU governor | `performance` |
+| SIMD detected by Clostera | `avx512` |
+| FAISS build | `faiss-cpu 1.13.2`, compile options `OPTIMIZE AVX512` |
+| Python stack | Python 3.12.3, NumPy 2.4.4, scikit-learn 1.8.0, PyArrow 24.0.0 |
 
-`clostera` is built around that reality:
-
-- raw `numpy.ndarray` input works out of the box
-- parquet is a first-class input format
-- fixed-size-list vector columns and plain numeric scalar columns are both supported
-- `max_ram_bytes` bounds the working set when the original float vectors do not fit
-- raw vectors can be streamed while PQ codes spill to disk automatically when needed
-- `numpy.memmap` fits naturally into the same workflow
-
-This is the practical difference between a paper result and a pipeline you can actually operate.
-
-### A 2D example using k-means, clostera-quality, and clostera-fastest
-
-<p align="center">
-  <img src="docs/assets/kmeans_vs_clostera_2d.png" alt="2D comparison of k-means, clostera-quality, and clostera-fastest" width="100%">
-</p>
-
-### Large-scale evaluation
-
-<p align="center">
-  <img src="docs/assets/large_scale_evaluation_table.png" alt="Large-scale evaluation summary table" width="100%">
-</p>
-
-## 🧠 Explicit K and metric, automatic algorithm
-
-`K` is currently explicit. Auto-K selection is disabled until it has the same
-real-world and synthetic benchmark coverage as the algorithm selector. The
-production path is therefore simple: pass vectors, pass `K`, pass the metric,
-and let `algorithm="auto"` choose the concrete backend.
-
-## 💎 The Obsidian Core: Engineered for modern silicon
-
-`clostera` is built for people who care about practical speed, reproducibility, and a sane deployment story.
-
-- `Clusterer` is the simple default API for normal use.
-- `algorithm="auto"` chooses the concrete backend from `{N, D, K, metric}`.
-- Concrete algorithms can be selected by name when you need a specific path.
-- The advanced split into `PQEncoder` / `PQKMeans` and `OPQEncoder` / `OPQMeans` is still there when you need it.
-- The hot paths use full-core Rust + Rayon, BLAS/LAPACK-backed dense math, x86 SIMD, and Apple Silicon NEON kernels.
-- Wheels are built for `manylinux_2_28` `x86_64` and `aarch64`, plus macOS `x86_64` and `arm64`.
-- Deterministic seeds, deterministic synthetic datasets, and committed benchmark artifacts make the claims inspectable.
-
-<p align="center">
-  <img src="docs/assets/benchmark_tradeoff.png" alt="End-to-end clustering pipeline time and quality tradeoff across deterministic benchmark families" width="78%">
-</p>
-
-## 🔁 From research repo to production rewrite
-
-The original project matters because it proved the idea. `clostera` exists because that idea deserved a modern implementation.
-
-| Area | Original `pqkmeans` | `clostera` |
-| --- | --- | --- |
-| Core implementation | Older Python/C++ reference stack | Rust core with `PyO3` bindings and `maturin` packaging |
-| PQ codebook initialization | Basic point-picked initialization | Deterministic PCA-quantile seeding with deterministic fallback |
-| Cluster initialization | Random center picking in PQ code space | Deterministic farthest-first seeding in PQ code space |
-| Quality modes | Plain PQ | `algorithm="auto"` or an explicit algorithm name |
-| Choosing `K` (number of clusters) | User supplies `K` | User supplies `K` |
-| CPU path | OpenMP-era reference implementation | Rayon-parallel hot paths, BLAS/LAPACK-backed math, x86 SIMD, Apple Silicon NEON |
-| Python workflows | NumPy-centric | NumPy arrays, parquet streaming, memmapped code output, RAM-bounded out-of-core workflows, deterministic synthetic datasets |
-| Packaging | Source build expectations | `manylinux_2_28` `x86_64` and `aarch64`, macOS `x86_64` and `arm64`, CPython `3.10` through `3.13` |
-| Benchmarking | Research notebooks and limited comparison artifacts | Deterministic benchmark suite with throughput and clustering-quality metrics, plots, and a showcase notebook |
-
-## 📊 The Benchmarks of Truth
-
-The README carries committed, deterministic benchmarks because this project should win on numbers, not adjectives.
-
-### Large-scale checkpoint: `10,000,000 x 2048`
-
-This is the scale checkpoint the rewrite has to answer for: `64` clusters, one machine, and a dataset large enough that hand-waving stops being useful.
-
-Thread settings used for the max-throughput configuration:
-
-- `24` BLAS threads
-- `24` OpenMP threads
-- `24` Rayon threads
-
-| Variant | Encode s | Cluster s | Recon MSE | Purity |
-| --- | ---: | ---: | ---: | ---: |
-| original | `222.94` | `80.19` | `0.15160` | `0.6573` |
-| clostera-fastest | `7.24` | `4.50` | `0.12354` | `1.0000` |
-| clostera-quality | `131.34` | `4.39` | `0.05494` | `1.0000` |
-
-How to read that table:
-
-- `clostera-fastest` is the throughput configuration. It is the answer when raw encode speed matters most.
-- `clostera-quality` is the quality configuration. It spends more time on rotation but cuts reconstruction MSE by `2.25x` versus `clostera-fastest` and by `2.76x` versus the original implementation.
-- Even before OPQ, the Rust rewrite already beats the original implementation on both throughput and cluster quality.
-
-<p align="center">
-  <img src="docs/assets/benchmark_large_scale_10m.png" alt="10M by 2048 benchmark figure" width="100%">
-</p>
-
-### K sweep: how the number of clusters changes runtime
-
-We also ran a deterministic `K` sweep on the same `200k x 2048` block-mixed family used in the benchmark suite. Here `K` means the number of clusters. This isolates the clustering stage: each implementation trains and encodes once, then we sweep `K = 16, 32, 64, 128, 256` over the same PQ codes.
-
-| K (number of clusters) | original cluster s | clostera-fastest cluster s | original / clostera-fastest speedup |
-| --- | ---: | ---: | ---: |
-| `16` | `1.088` | `0.047` | `22.92x` |
-| `32` | `1.404` | `0.064` | `21.83x` |
-| `64` | `1.488` | `0.111` | `13.43x` |
-| `128` | `1.597` | `0.205` | `7.80x` |
-| `256` | `1.646` | `0.315` | `5.22x` |
-
-What this sweep says:
-
-- The original implementation slows steadily as `K` rises and stays well behind `clostera-fastest` at every point in the published sweep.
-- The important point is not just the ranking. It is that `clostera-fastest` keeps clustering comfortably sub-second through `K = 256` clusters on `200k x 2048`, while the original implementation stays well above the one-second mark.
-
-<p align="center">
-  <img src="docs/assets/benchmark_k_sweep.png" alt="Clustering time versus K (number of clusters) on deterministic block mixed data" width="88%">
-</p>
-
-### N sweep: how runtime scales with dataset size
-
-We also fixed the algorithm configuration at `K = 64` clusters, `M = 64`, `Ks = 64` and swept the deterministic `2048`-dimensional block-mixed dataset from `50k` to `800k` rows. Each point below uses a `16,384`-row warm-up and reports the median of `3` timing runs, so the curve reflects steady-state runtime rather than first-call overhead.
-
-| N | original encode s | clostera-fastest encode s | Encode speedup | original cluster s | clostera-fastest cluster s | Cluster speedup |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `50k` | `0.680` | `0.037` | `18.39x` | `0.295` | `0.032` | `9.11x` |
-| `100k` | `1.925` | `0.073` | `26.41x` | `0.602` | `0.057` | `10.64x` |
-| `200k` | `3.697` | `0.145` | `25.47x` | `1.258` | `0.109` | `11.58x` |
-| `400k` | `6.921` | `0.298` | `23.25x` | `2.851` | `0.185` | `15.41x` |
-| `800k` | `12.873` | `0.641` | `20.09x` | `5.680` | `0.372` | `15.28x` |
-
-What this sweep says:
-
-- Encode cost is close to linear in `N` for every implementation, but the slope is radically different: `clostera-fastest` holds roughly `1.25M` to `1.54M` vectors/s once the warm-up is out of the way, while the original implementation stays near `52k` to `74k` vectors/s.
-- At fixed `K = 64` clusters, clustering also scales cleanly with dataset size. `clostera-fastest` stays about `9x` to `15x` faster than the original implementation across the full sweep.
-- The main point for capacity planning is that scaling by `N` looks predictable, not erratic. That matters when you are extrapolating from pilot runs to hundreds of millions or billions of vectors.
-
-<p align="center">
-  <img src="docs/assets/benchmark_n_sweep.png" alt="Encoding and clustering time versus dataset size on deterministic block mixed data" width="100%">
-</p>
-
-### Distribution suite: speed and quality across different data families
-
-We do not benchmark on one flattering Gaussian and declare victory. The committed suite now runs deterministic `10M`-vector workloads for:
-
-- Gaussian data
-- anisotropic Gaussian data
-- Student-t heavy-tailed data
-- block-mixed `2048`-dimensional data
-
-For each scenario we track:
-
-- encode throughput
-- clustering throughput
-- reconstruction MSE
-- purity
-- adjusted Rand index
-- normalized mutual information
-- v-measure
-- assigned-center MSE
-
-Across the suite:
-
-- `clostera-fastest` improves encode throughput over the original implementation by `25.35x` to `32.72x`.
-- `clostera-quality` reduces reconstruction error by `2.40x` to `3.74x` relative to `clostera-fastest`.
-- on end-to-end pipeline time, `clostera-quality` is faster than the original implementation on every committed `10M`-vector suite scenario.
-- the original implementation is slower and has visibly worse clustering quality on every committed scenario.
-
-<p align="center">
-  <img src="docs/assets/benchmark_reconstruction_mse.png" alt="Reconstruction error across deterministic datasets" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/assets/benchmark_purity.png" alt="Clustering purity across deterministic datasets" width="100%">
-</p>
-
-## 🍏 Apple Silicon is a first-class target
-
-Modern ARM machines are not a side quest. `clostera` treats them like real production hardware.
-
-- `aarch64` uses native NEON distance kernels for the common PQ subvector sizes `4`, `8`, `16`, `32`, and `64`.
-- The PQ assignment path is no longer “build a buffer and scan it later”. It now uses a fused lookup-accumulate-and-select kernel plus SIMD-backed `argmin`, which matters on Apple Silicon because clustering on PQ codes is often dominated by assignment rather than raw distance evaluation.
-- The release workflow builds `macOS arm64` wheels alongside `x86_64` wheels.
-- The same wheel matrix also covers `manylinux_2_28` `x86_64` and `aarch64`.
-- The release configuration uses `openblas-static` so published wheels are as self-contained as practical.
-
-If you are running on Apple Silicon, this is not a Rosetta fallback story. There is architecture-specific code in the hot path and packaging support in the release pipeline.
-
-## 🔧 Under the hood: better initialization, less luck
-
-One of the quietest but most important differences from the original repository is that `clostera` treats initialization like a real engineering problem instead of a footnote.
-
-- `PQEncoder` uses deterministic PCA-quantile initialization per subspace, rather than hoping random point picks land in a good configuration.
-- `PQKMeans` uses deterministic farthest-first seeding in PQ code space for better initial coverage.
-- The default quality path refines an orthogonal rotation before final PQ training, which is where the large OPQ quality gains come from on correlated high-dimensional data.
-
-That shows up as more stable training, fewer pathological runs, and better quality at the same code budget. The headline speedups are not coming from luckier random seeds.
-
-## Installation
-
-### PyPI
+Thread and affinity settings used by the benchmark launchers:
 
 ```bash
-pip install clostera
+taskset -c 0-63
+RAYON_NUM_THREADS=64
+OPENBLAS_NUM_THREADS=64
+GOTO_NUM_THREADS=64
+OMP_NUM_THREADS=64
+OMP_THREAD_LIMIT=64
+OMP_DYNAMIC=FALSE
+OMP_PROC_BIND=spread
+OMP_PLACES=cores
+MKL_NUM_THREADS=64
+MKL_DYNAMIC=FALSE
+BLIS_NUM_THREADS=64
+NUMEXPR_NUM_THREADS=64
+VECLIB_MAXIMUM_THREADS=64
+CLOSTERA_SIMD=auto
+CLOSTERA_CPU_AFFINITY=0-63
+faiss.omp_set_num_threads(64)
 ```
 
-Optional extras:
+Timeouts and accounting:
 
-```bash
-pip install "clostera[benchmarks]"
-pip install "clostera[notebook]"
+| Sweep | Timeout policy |
+| --- | --- |
+| Real labeled + ANN | 600 seconds per row. |
+| Large synthetic, 100M and 250M scale | 1800 seconds per row. |
+| Large synthetic, 1B scale | 3600 seconds per row. |
+
+Reusable phases are charged to every affected row. For example, if a training sample or codec fit is reused, the recorded row time is `reusable_seconds + distinct_seconds`, and timeout checks use that same total. Rows pruned after a timeout are marked as failed and excluded from winner tables. Synthetic sweeps also use conservative pruning for larger `K` after the same or equivalent setting times out at lower `K`; predictive pruning uses linear K-scaling with a 1.12 safety factor.
+
+FAISS was run on CPU with corresponding settings:
+
+```text
+faiss-kmeans
+faiss-pq8
+faiss-opq-pq8
+faiss-pq4
+faiss-opq-pq4
 ```
 
-### Build from source
+No GPU FAISS rows are included in these tables.
 
-System BLAS/LAPACK build:
+## Variants Tested
+
+Real labeled + ANN Clostera variants:
+
+```text
+clostera-dense-exact
+clostera-dense-exact-random
+clostera-dense-exact-faisslike
+clostera-dense-exact-sharded
+clostera-dense-exact-row
+clostera-dense-exact-blas
+clostera-dense-exact-nredo
+clostera-dense-exact-bound
+clostera-fastest
+fastest+pq4-fastscan
+quality+adc
+quality+adc+nredo
+quality+adc+coreset
+quality+adc+pq4-fastscan
+quality+adc+pq4-fastscan-lut-cluster
+quality+hybrid-L4
+quality+hybrid-L8
+quality+hybrid-L16
+quality+hybrid-L4+pq4-fastscan
+quality+hybrid-L4+pq4-fastscan-lut-cluster
+quality+hybrid-exact
+quality+hybrid-exact+flash
+quality+hybrid-exact+pdx
+quality+hybrid-exact+pdx-prune
+```
+
+Large synthetic Clostera variants:
+
+```text
+clostera-dense-exact
+clostera-dense-exact-random
+clostera-dense-exact-faisslike
+clostera-dense-exact-sharded
+clostera-dense-exact-row
+clostera-dense-exact-blas
+clostera-dense-exact-nredo
+clostera-dense-exact-bound
+clostera-default
+clostera-fastest
+fastest+pq4-fastscan
+quality+adc
+quality+adc+nredo
+quality+adc+pq4-fastscan
+quality+adc+pq4-fastscan-lut-cluster
+```
+
+## Datasets
+
+| Dataset | Type | N | D | true K | K tested | Metrics |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| `20newsgroups` | real | 18.846k | 384 | 20 | `10,20,32,40,64,80` | `sqeuclidean,cosine` |
+| `ag-news` | real | 127.6k | 384 | 4 | `2,4,8,16,32,64` | `sqeuclidean,cosine` |
+| `cifar100` | real | 60k | 512 | 100 | `32,50,64,100,200,400` | `sqeuclidean,cosine` |
+| `dbpedia-14` | real | 630k | 384 | 14 | `7,14,28,32,56,64` | `sqeuclidean,cosine` |
+| `fashion-mnist` | real | 70k | 512 | 10 | `5,10,20,32,40,64` | `sqeuclidean,cosine` |
+| `gist-960-euclidean` | ANN | 1M | 960 | - | `32,64,128,256,512` | `sqeuclidean,cosine` |
+| `glove-100-angular` | ANN | 1.18351M | 100 | - | `32,64,128,256,512` | `sqeuclidean,cosine` |
+| `sift-128-euclidean` | ANN | 1M | 128 | - | `32,64,128,256,512` | `sqeuclidean,cosine` |
+| `n100m_k2048_d1024_iso_gaussian_balanced / iso_gaussian_balanced` | synthetic | 100M | 1024 | 2048 | `512,1024,2048,4096` | `cosine,sqeuclidean` |
+| `n100m_k256_d1024_mixed_curse / mixed_curse` | synthetic | 100M | 1024 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
+| `n100m_k256_d512_iso_gaussian_zipf / iso_gaussian_zipf` | synthetic | 100M | 512 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
+| `n100m_k64_d256_swiss_roll_lifted / swiss_roll_lifted` | synthetic | 100M | 256 | 64 | `16,32,64,128` | `cosine,sqeuclidean` |
+| `n1b_k1024_d256_hub_inducing / hub_inducing` | synthetic | 1B | 256 | 1024 | `256,512,1024,2048` | `cosine,sqeuclidean` |
+| `n1b_k256_d256_iso_gaussian_balanced / iso_gaussian_balanced` | synthetic | 1B | 256 | 256 | `64,128,256,512` | `cosine,sqeuclidean` |
+
+Synthetic datasets are not `make_blobs`. The committed generator archive [`synthetic_hard_graph_generator_harness.tar.gz`](synthetic_hard_graph_generator_harness.tar.gz) contains deterministic raw-f32 shard generation for families that stress imbalance, heavy tails, anisotropy, hubness, manifold structure, irrelevant dimensions, and direction/magnitude confounding. Labels are included, but algorithms do not receive labels or contamination markers.
+
+## Auto Versus Best Quality
+
+This table aggregates completed `(dataset, metric, K)` cells. "Quality gap" is relative to the best measured quality row for that cell. For lower-is-better scores, lower objective is better; for higher-is-better scores, higher score is better.
+
+| Dataset | Cells | Auto choices | median auto quality gap | p95 gap | median auto speedup vs best quality |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `20newsgroups` | 12 | `clostera-dense-exact-row:6; clostera-dense-exact-random:6` | 0.809% | 1.75% | 154x |
+| `ag-news` | 12 | `clostera-dense-exact-nredo:5; clostera-dense-exact-row:5; clostera-dense-exact-random:1` | 0.725% | 1.67% | 39x |
+| `cifar100` | 12 | `clostera-dense-exact-random:8; clostera-dense-exact-row:4` | 0.0368% | 1.65% | 1.24x |
+| `dbpedia-14` | 12 | `clostera-dense-exact-random:5; quality+hybrid-L4+pq4-fastscan-lut-cluster:3; clostera-dense-exact-nredo:2` | 0% | 1.44% | 1x |
+| `fashion-mnist` | 12 | `clostera-dense-exact-row:4; clostera-dense-exact-random:4; clostera-dense-exact-nredo:2` | 0.869% | 1.51% | 50.5x |
+| `gist-960-euclidean` | 10 | `clostera-dense-exact-row:6; clostera-dense-exact-random:4` | 0.00918% | 0.0731% | 8.8x |
+| `glove-100-angular` | 10 | `clostera-dense-exact-random:4; quality+hybrid-L16:4; clostera-dense-exact-row:2` | 0.0673% | 1.09% | 2.23x |
+| `sift-128-euclidean` | 10 | `clostera-dense-exact-random:4; quality+hybrid-L16:4; clostera-dense-exact-row:2` | 0.0169% | 0.119% | 6.21x |
+| `n100m_k2048_d1024_iso_gaussian_balanced / iso_gaussian_balanced` | 8 | `clostera-dense-exact-row:8` | 0% | 0.000106% | 1x |
+| `n100m_k256_d1024_mixed_curse / mixed_curse` | 8 | `clostera-dense-exact-random:4; clostera-dense-exact-row:4` | 0.227% | 0.472% | 2.43x |
+| `n100m_k256_d512_iso_gaussian_zipf / iso_gaussian_zipf` | 8 | `clostera-dense-exact-random:4; clostera-dense-exact-row:4` | 0.0522% | 0.246% | 2.3x |
+| `n100m_k64_d256_swiss_roll_lifted / swiss_roll_lifted` | 8 | `clostera-dense-exact-nredo:3; clostera-dense-exact-row:2; quality+adc+nredo:2` | 0% | 2.29% | 1x |
+| `n1b_k1024_d256_hub_inducing / hub_inducing` | 8 | `clostera-dense-exact-row:8` | 0% | 0.0791% | 1x |
+| `n1b_k256_d256_iso_gaussian_balanced / iso_gaussian_balanced` | 7 | auto-selected rows not completed in snapshot | - | - | - |
+
+## Row-Level Examples
+
+The complete row-level table is in [`benchmarks/results/readme_quality_speed_winners_20260504.csv`](benchmarks/results/readme_quality_speed_winners_20260504.csv). These representative rows show the comparison format. Score direction depends on `score_metric`; see the CSV columns.
+
+| Dataset / metric / K | Best quality | score / time | 2.5%-1.5x winner | score / time | auto | score / time |
+| --- | --- | ---: | --- | ---: | --- | ---: |
+| `fashion-mnist` `sqeuclidean` K=10 | `clostera-fastest` | 0.64913 / 5.26s | `clostera-fastest` | 0.64913 / 5.26s | `clostera-fastest` | 0.64913 / 5.26s |
+| `20newsgroups` `cosine` K=20 | `quality+hybrid-L4` | 0.59059 / 3.28s | `clostera-dense-exact-random` | 0.58277 / 0.0298s | `clostera-dense-exact-row` | 0.58928 / 0.0355s |
+| `ag-news` `sqeuclidean` K=4 | `quality+hybrid-exact+flash` | 0.59778 / 5.06s | `clostera-dense-exact-bound` | 0.59709 / 0.0351s | `clostera-dense-exact-nredo` | 0.59639 / 0.106s |
+| `dbpedia-14` `cosine` K=14 | `quality+hybrid-L4+pq4-fastscan-lut-cluster` | 0.84703 / 8.44s | `quality+hybrid-L4+pq4-fastscan-lut-cluster` | 0.84703 / 8.44s | `quality+hybrid-L4+pq4-fastscan-lut-cluster` | 0.84703 / 8.44s |
+| `cifar100` `sqeuclidean` K=100 | `clostera-dense-exact-nredo` | 0.56788 / 0.322s | `clostera-dense-exact-random` | 0.56641 / 0.0782s | `clostera-dense-exact-random` | 0.56641 / 0.0782s |
+| `sift-128-euclidean` `sqeuclidean` K=512 | `quality+hybrid-L16` | 421.7 / 14.9s | `quality+hybrid-L16` | 421.7 / 14.9s | `quality+hybrid-L16` | 421.7 / 14.9s |
+| `glove-100-angular` `cosine` K=512 | `quality+hybrid-L16` | 0.57518 / 12.5s | `quality+hybrid-L16` | 0.57518 / 12.5s | `quality+hybrid-L16` | 0.57518 / 12.5s |
+| `gist-960-euclidean` `sqeuclidean` K=512 | `faiss-kmeans` | 0.0011905 / 321s | `clostera-dense-exact-row` | 0.0011912 / 10.7s | `clostera-dense-exact-row` | 0.0011912 / 10.7s |
+| `n100m_k2048_d1024_iso_gaussian_balanced / iso_gaussian_balanced` `sqeuclidean` K=2048 | `clostera-dense-exact-row` | 1.0331 / 391s | `clostera-dense-exact-row` | 1.0331 / 391s | `clostera-dense-exact-row` | 1.0331 / 391s |
+| `n100m_k64_d256_swiss_roll_lifted / swiss_roll_lifted` `sqeuclidean` K=64 | `quality+adc+nredo` | 0.66469 / 400s | `quality+adc+nredo` | 0.66469 / 400s | `quality+adc+nredo` | 0.66469 / 400s |
+| `n1b_k1024_d256_hub_inducing / hub_inducing` `cosine` K=1024 | `clostera-dense-exact-row` | 6.1402e+08 / 1200s | `clostera-dense-exact-row` | 6.1402e+08 / 1200s | `clostera-dense-exact-row` | 6.1402e+08 / 1200s |
+
+## Practical Notes
+
+- Dense exact paths are often the right answer at small and medium scale. They avoid quantization error and use fused rowwise assignment plus thread-local reductions.
+- Product-quantized paths matter when the dataset is large enough that dense passes are no longer the best trade-off, or when memory pressure dominates.
+- Hybrid paths use compressed lookup for a shortlist and exact dense rescoring for final assignment.
+- `algorithm="auto"` is conservative. If the selector does not have a measured row for a shape, it falls back to simple dense or compressed backends rather than silently inventing a new configuration.
+- Path-like parquet and memmap workflows remain supported. Some dense exact algorithms require raw vectors in memory; auto falls back when that requirement is not met.
+
+## Reproducing the Benchmarks
+
+Install benchmark dependencies:
 
 ```bash
-python -m pip install maturin
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip maturin
+python -m pip install -e ".[benchmarks]"
+```
+
+The committed schedule scripts use the `szymon3` directory layout:
+
+```text
+repo:     /data/jack.dabrowski/clostera/repo
+datasets: /data/jack.dabrowski/clostera/datasets
+results:  /data/jack.dabrowski/clostera/results
+logs:     /data/jack.dabrowski/clostera/logs
+tmp:      /data/jack.dabrowski/clostera/tmp
+```
+
+Run the real labeled + ANN sweep:
+
+```bash
+bash benchmarks/schedules/grand-pareto-resweep-20260426-postfaiss.sh
+bash benchmarks/schedules/gist-unlocked-exact-20260427.sh
+```
+
+Run the large synthetic sweep:
+
+```bash
+bash benchmarks/schedules/synthetic-large-scale-pareto-20260427.sh
+```
+
+Regenerate the README summary CSV files from raw result JSON:
+
+```bash
+python scripts/summarize_benchmark_evidence.py
+```
+
+The synthetic generator archive is committed as [`synthetic_hard_graph_generator_harness.tar.gz`](synthetic_hard_graph_generator_harness.tar.gz). It writes raw memmappable `f32` vector shards and `i32` label shards with deterministic seeds, so large runs can be resumed and audited shard by shard.
+
+## Development
+
+Build locally:
+
+```bash
+python -m pip install -U maturin
 python -m maturin develop --release
 ```
 
-Static OpenBLAS build:
+Run tests:
 
 ```bash
-python -m maturin develop --release --no-default-features --features openblas-static
+python -m pytest -q
+cargo test
 ```
 
-## More common workflows
-
-### Simple workflow
-
-```python
-import numpy as np
-import clostera
-
-rng = np.random.default_rng(7)
-vectors = rng.normal(size=(100_000, 128)).astype(np.float32)
-
-clusterer = clostera.Clusterer(
-    k=known_k,  # known_k = desired number of clusters
-    metric="euclidean",
-)
-labels = clusterer.fit_transform(vectors)
-
-print(clusterer.algorithm_)  # concrete algorithm selected by auto
-```
-
-### Known number-of-clusters (`K`) workflow
-
-```python
-clusterer = clostera.Clusterer(
-    k=known_k,  # known_k = desired number of clusters
-    metric="euclidean",
-)
-labels = clusterer.fit_transform(vectors)
-```
-
-### Specific algorithm workflow
-
-```python
-clusterer = clostera.Clusterer(
-    k=known_k,
-    metric="euclidean",
-    algorithm="clostera-dense-exact-row",
-)
-labels = clusterer.fit_transform(vectors)
-```
-
-### Predict on new vectors
-
-```python
-clusterer = clostera.Clusterer(
-    k=known_k,  # known_k = desired number of clusters
-    metric="euclidean",
-)
-clusterer.fit(vectors)
-labels = clusterer.transform(vectors[:1024])
-```
-
-### Parquet workflow
-
-```python
-clusterer = clostera.Clusterer(k=known_k, metric="cosine")
-labels = clusterer.fit_transform("vectors.parquet")
-```
-
-### Out-of-core raw-vector workflow
-
-When the original float vectors do not fit in RAM, pass a parquet path or a `numpy.memmap`-backed matrix and set `max_ram_bytes`.
-
-```python
-clusterer = clostera.Clusterer(k=known_k, metric="euclidean")
-labels = clusterer.fit_transform(
-    "vectors.parquet",
-    max_ram_bytes=8 << 30,
-)
-```
-
-With `max_ram_bytes`, `clostera` keeps the training sample bounded, streams raw vectors in batches during encoding, and automatically spills PQ codes to a temporary memmap when needed. The raw vector matrix no longer needs to fit in RAM all at once. If you already materialized the data as a normal in-memory `ndarray`, `clostera` can only bound its own additional working set; for truly out-of-core runs, use parquet or `numpy.memmap`.
-
-### Advanced API
-
-Most users should start with `Clusterer`. The lower-level building blocks are still available when you want to:
-
-- reuse encoded PQ codes across many clustering runs
-- fit encoders and clusterers separately
-- switch explicitly between plain PQ and OPQ
-- tune encoder-specific and clusterer-specific parameters independently
-
-Use `Clusterer(k=..., metric=..., algorithm="auto")` for the benchmark-derived selector, or pass any concrete algorithm returned by `clostera.available_algorithms()`. Use plain `PQEncoder` and `PQKMeans` when you need to split encoding and clustering explicitly. Use `OPQEncoder` and `OPQMeans` when you need the lower-level OPQ workflow directly.
-
-If you omit `num_subquantizers`, `clostera` infers a sensible default from the input dimensionality. For typical embeddings that lands near `sqrt(D)` code bytes while keeping each subvector wide enough to stay stable.
-
-```python
-encoder = clostera.PQEncoder()
-encoder.fit(vectors)
-codes = encoder.transform(
-    vectors,
-)
-
-clusterer = clostera.PQKMeans(encoder=encoder, k=known_k)
-labels = clusterer.fit_transform(codes)
-```
-
-## Showcase notebook
-
-The repository includes a walkthrough notebook designed for readers who want the full visual story:
-
-- [notebooks/clostera_showcase.ipynb](notebooks/clostera_showcase.ipynb)
-
-The committed notebook embeds its static figures directly, so the visuals render in GitHub and standalone notebook viewers without depending on external image paths.
-
-It covers:
-
-- the high-level `Clusterer` workflow
-- automatic algorithm selection with explicit `K` and metric
-- parquet workflows
-- toy clustering visualization
-- plain PQ versus OPQ reconstruction quality
-- the advanced encoder/clusterer split when you need it
-- cross-dataset benchmark comparisons
-- the large-scale `10M x 2048` checkpoint
-- `K` (number of clusters) and `N` scaling sweeps
-
-## Parameter reference
-
-In the API tables below, `PathLike` means a plain path string or a `pathlib.Path` object.
-
-### `Clusterer`
-
-`Clusterer` is the default high-level API. It hides the encoder/clusterer split and gives the common workflow a simple `fit`, `transform`, `fit_transform`, `fit_predict`, and `predict` surface. It requires explicit `k` and `metric`. The default `algorithm="auto"` chooses among dense exact, OPQ ADC, hybrid refinement, PQ4 FastScan, and compressed PQ paths from the static `{N, D, K, metric}` selector.
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `k` | `int` | `required` | Number of target clusters. Here `K` means the number of clusters. |
-| `metric` | `str` | `required` | Objective metric. Use `"l2"` or `"euclidean"` for the squared Euclidean/L2 objective, or `"cosine"` / `"cosine-similarity"` for normalized-vector cosine clustering. The canonical `clusterer.metric` property reports `"sqeuclidean"` or `"cosine"`. |
-| `algorithm` | `str` | `"auto"` | Concrete algorithm selector. Use `"auto"` for the benchmark-derived `{N, D, K, metric}` rule, or pass one of the fixed algorithm names returned by `clostera.available_algorithms()`. |
-| `num_subquantizers` | `int \| None` | `None` | Optional PQ subspace count. When omitted, `clostera` infers a deterministic default from the input dimensionality. |
-| `codebook_size` | `int` | `256` | Number of codewords per subspace. |
-| `iterations` | `int` | `20` | Shared iteration budget for the simple high-level API. |
-| `seed` | `int` | `0` | Deterministic seed. |
-| `opq_iterations` | `int` | `3` | OPQ refinement steps used by OPQ-backed algorithms. |
-| `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
-| `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
-| `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
-| `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
-| `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-
-Available high-level metrics:
-
-| Metric | Description |
-| --- | --- |
-| `l2` | Squared Euclidean / L2 clustering objective. |
-| `euclidean` | Alias for the squared Euclidean / L2 clustering objective. |
-| `cosine` | Cosine-similarity clustering objective; vectors are normalized before fitting and prediction. |
-| `cosine-similarity` | Alias for the cosine-similarity clustering objective. |
-
-Available high-level algorithms:
-
-| Algorithm | Description |
-| --- | --- |
-| `auto` | Choose the concrete algorithm from `N`, `D`, `K`, and `metric` using Clostera's current benchmark-derived selector. |
-| `clostera-default` | OPQ-backed PQ clustering with automatic ADC/hybrid objective selection inside the lower-level engine. |
-| `clostera-fastest` | Plain PQ compressed-domain clustering without OPQ. |
-| `clostera-dense-exact-row` | Dense exact Lloyd clustering with the fused rowwise assignment kernel and kmeans++ initialization. |
-| `clostera-dense-exact-random` | Dense exact Lloyd clustering with random initialization. |
-| `clostera-dense-exact-nredo` | Dense exact Lloyd clustering with kmeans++ initialization and three deterministic restarts. |
-| `quality+adc` | OPQ-backed dense-centroid ADC clustering. |
-| `quality+adc+nredo` | OPQ-backed dense-centroid ADC clustering with four deterministic restarts. |
-| `quality+adc+coreset` | OPQ-backed dense-centroid ADC clustering with lightweight coreset encoder training. |
-| `quality+hybrid-L2` | OPQ-backed hybrid clustering with an ADC shortlist of 2 centroids followed by exact dense rescoring. |
-| `quality+hybrid-L4` | OPQ-backed hybrid clustering with an ADC shortlist of 4 centroids followed by exact dense rescoring. |
-| `quality+hybrid-L8` | OPQ-backed hybrid clustering with an ADC shortlist of 8 centroids followed by exact dense rescoring. |
-| `quality+hybrid-L16` | OPQ-backed hybrid clustering with an ADC shortlist of 16 centroids followed by exact dense rescoring. |
-| `quality+hybrid-L4+pq4-fastscan-lut-cluster` | PQ4 hybrid clustering with FastScan enabled, cluster-calibrated LUTs, and an exact-refine shortlist of 4 centroids. |
-
-The same registries are exposed programmatically as `clostera.available_metrics()`,
-`clostera.Clusterer.available_metrics()`, `clostera.available_algorithms()`, and
-`clostera.Clusterer.available_algorithms()`.
-
-### `Clusterer.fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, `predict(...)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `data` | `np.ndarray \| PathLike` | `required` | Raw float vectors as an array, parquet path, or `numpy.memmap`-backed matrix. |
-| `parquet_column` | `str \| None` | `None` | Specific parquet vector column. |
-| `batch_size` | `int` | `65_536` | Parquet streaming batch size. |
-| `codes_output_path` | `PathLike \| None` | `None` | Optional memmap destination when raw parquet input must be encoded first. |
-| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for bounded-memory raw-vector workflows. |
-
-Advanced access after fitting:
-
-- `encoder_`: the fitted `PQEncoder` or `OPQEncoder`
-- `clusterer_`: the fitted `PQKMeans` or `OPQMeans`
-- `labels_`, `cluster_centers_`, `inertia_history_`, `selected_k_`, `algorithm_`
-
-### Advanced low-level API
-
-The classes below expose the encoder/clusterer split directly. Reach for them when you want to reuse PQ codes, separate training phases, or tune encoder-specific and clusterer-specific parameters independently.
-
-### `PQEncoder`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `num_subquantizers` | `int \| None` | `None` | Number of PQ subspaces `M`. When omitted, `clostera` infers a deterministic default from the input dimensionality. Explicit values still require the dimensionality to be divisible by `M`. |
-| `codebook_size` | `int` | `256` | Number of codewords per subspace `Ks`. Supported range is `2..=256`. |
-| `iterations` | `int` | `20` | Number of Lloyd iterations for subspace k-means training. |
-| `seed` | `int` | `0` | Deterministic seed used for initialization fallback and reproducible training behavior. |
-| `opq_iterations` | `int` | `0` | Number of OPQ refinement steps. `0` keeps plain PQ, `>0` learns an orthogonal rotation before final PQ training. |
-| `metric` | `str` | `"sqeuclidean"` | Objective metric. `"cosine"` normalizes vectors before fitting and encoding, so positive rescaling of rows preserves codes and predictions. |
-
-### `OPQEncoder`
-
-`OPQEncoder` has the same API and runtime methods as `PQEncoder`, but defaults `opq_iterations` to `3`.
-
-### `PQEncoder.fit(...)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `data` | `np.ndarray \| PathLike` | `required` | A dense `float32` matrix or a parquet path. |
-| `parquet_column` | `str \| None` | `None` | Specific parquet column to treat as the vector column. |
-| `batch_size` | `int` | `65_536` | Batch size for parquet streaming. |
-| `train_rows` | `int \| None` | `None` | Number of deterministic training rows to sample. With in-memory arrays, omitting this uses the full matrix unless `max_ram_bytes` is set. |
-| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for the training sample plus OPQ workspace. When set, large parquet or memmap-backed inputs are trained from a bounded deterministic sample. |
-
-### `PQEncoder.transform(...)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `data` | `np.ndarray \| PathLike` | `required` | Dense vectors or parquet input. |
-| `parquet_column` | `str \| None` | `None` | Specific parquet vector column. |
-| `batch_size` | `int` | `65_536` | Parquet streaming batch size. |
-| `output_path` | `PathLike \| None` | `None` | Optional destination for a memory-mapped `uint8` code matrix. |
-| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for batched encoding. Large raw-vector inputs are processed in chunks; if codes would not fit in RAM, provide `output_path` or call `PQKMeans.fit(...)` directly. |
-
-### `PQEncoder.fit_transform(...)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `data` | `np.ndarray \| PathLike` | `required` | A dense `float32` matrix or a parquet path. |
-| `parquet_column` | `str \| None` | `None` | Specific parquet column to treat as the vector column. |
-| `batch_size` | `int` | `65_536` | Parquet streaming batch size. |
-| `train_rows` | `int \| None` | `None` | Number of deterministic training rows to sample before encoding. |
-| `output_path` | `PathLike \| None` | `None` | Optional destination for a memory-mapped `uint8` code matrix produced by the transform phase. |
-| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget applied to both training and encoding. |
-
-### `PQEncoder.inverse_transform(...)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `codes` | `np.ndarray` | `required` | A 2D PQ code matrix with shape `(rows, num_subquantizers)`. Returns decoded `float32` vectors. |
-
-### `PQKMeans`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `encoder` | `PQEncoder` | `required` | Trained encoder that defines the codebooks. |
-| `k` | `int` | `required` | Number of target clusters. Here `K` means the number of clusters. |
-| `iterations` | `int` | `20` | Number of clustering update rounds. |
-| `seed` | `int` | `0` | Deterministic seed for cluster-center initialization. |
-| `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
-| `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
-| `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
-| `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
-| `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-| `metric` | `str` | `"sqeuclidean"` | Objective metric. Supported values are `"sqeuclidean"` and `"cosine"`; the metric must match the encoder metric. |
-
-### `OPQMeans`
-
-`OPQMeans` mirrors `PQKMeans`, but treats OPQ as the default rather than an extra knob. If you do not pass `encoder=`, it lazily creates and fits an `OPQEncoder` from the raw vectors or parquet source on first `fit(...)`, `fit_predict(...)`, or `fit_transform(...)`. If you do pass `encoder=`, the current code requires it to have been trained with `opq_iterations > 0`.
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `encoder` | `PQEncoder \| None` | `None` | Optional pre-trained OPQ encoder. If omitted, `OPQMeans` builds one automatically. |
-| `num_subquantizers` | `int \| None` | `None` | Optional encoder-side PQ subspace count when `encoder` is omitted. |
-| `codebook_size` | `int` | `256` | Optional encoder-side codebook size when `encoder` is omitted. |
-| `encoder_iterations` | `int` | `20` | Encoder training iterations used when `encoder` is omitted. |
-| `seed` | `int` | `0` | Deterministic seed shared by the implicit encoder and the clusterer. |
-| `opq_iterations` | `int` | `3` | OPQ refinement steps used by the implicit encoder. |
-| `k` | `int` | `required` | Number of target clusters. Here `K` means the number of clusters. |
-| `iterations` | `int` | `20` | Number of clustering update rounds. |
-| `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
-| `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
-| `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
-| `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
-| `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-| `metric` | `str` | `"sqeuclidean"` | Objective metric. Supported values are `"sqeuclidean"` and `"cosine"`; cosine currently uses normalized-vector clustering through the same Rust core. |
-
-`OPQMeans` uses the same runtime method signatures as `PQKMeans`: `fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, and `predict(...)`.
-
-### `PQKMeans.fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, `predict(...)`
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `data` | `np.ndarray \| PathLike` | `required` | Either raw vectors or precomputed PQ codes. |
-| `parquet_column` | `str \| None` | `None` | Specific parquet vector column. |
-| `batch_size` | `int` | `65_536` | Parquet streaming batch size. |
-| `codes_output_path` | `PathLike \| None` | `None` | Optional memmap destination when raw parquet input must be encoded first. |
-| `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for encoding raw vectors into PQ codes before clustering. When set and no `codes_output_path` is supplied, `clostera` creates a temporary memmap automatically. |
-
-### Advanced runtime knob
-
-| Environment variable | Meaning |
-| --- | --- |
-| `CLOSTERA_ROTATION_BATCH_MIB` | Override the default OPQ rotation batch target in MiB for benchmarking or machine-specific tuning. |
-| `CLOSTERA_SIMD` | Force SIMD dispatch for Rust kernels. Supported values are `auto`, `scalar`, `avx2`, `avx512`, and `neon`; unsupported forced modes safely fall back to the best available lower mode. |
-
-## Reproducing the benchmark artifacts
-
-### Generate a deterministic synthetic dataset
-
-```bash
-python scripts/generate_synthetic_dataset.py \
-  --output-dir .artifacts/block-mixed-200k-2048 \
-  --distribution block_mixed \
-  --rows 200000 \
-  --dim 2048 \
-  --clusters 64 \
-  --seed 11
-```
-
-### Compare the original repo and clostera
-
-```bash
-python scripts/compare_impls.py \
-  --dataset-dir .artifacts/block-mixed-200k-2048 \
-  --original-python "$(which python)" \
-  --enhanced-python "$(which python)" \
-  --train-rows 32768 \
-  --metric-sample-rows 32768 \
-  --num-subquantizers 64 \
-  --codebook-size 64 \
-  --pq-iterations 6 \
-  --cluster-k 64 \
-  --cluster-iterations 4 \
-  --opq-iterations 3 \
-  --blas-threads 24 \
-  --omp-threads 24 \
-  --rayon-threads 24 \
-  --rotation-batch-mib 32 \
-  --output-json .artifacts/block-mixed-200k-2048/compare.json
-```
-
-### Run the K (number of clusters) sweep
-
-```bash
-python scripts/benchmark_k_sweep.py \
-  --dataset-dir .artifacts/k-sweep-block-mixed-200k-2048 \
-  --output-json benchmarks/results/k-sweep.json \
-  --original-python "$(which python)" \
-  --enhanced-python "$(which python)" \
-  --force
-```
-
-### Run the N sweep
-
-```bash
-python scripts/benchmark_n_sweep.py \
-  --dataset-dir .artifacts/n-sweep-block-mixed-800k-2048 \
-  --output-json benchmarks/results/n-sweep.json \
-  --original-python "$(which python)" \
-  --enhanced-python "$(which python)" \
-  --force
-```
-
-### Run the full deterministic distribution suite
-
-```bash
-python scripts/benchmark_suite.py \
-  --output-dir .artifacts/benchmark-suite \
-  --original-python "$(which python)" \
-  --enhanced-python "$(which python)" \
-  --blas-threads 24 \
-  --omp-threads 24 \
-  --rayon-threads 24 \
-  --rotation-batch-mib 32 \
-  --force
-```
-
-### Render the README and notebook figures
-
-```bash
-python scripts/render_benchmark_assets.py \
-  --suite-json benchmarks/results/benchmark-suite.json \
-  --large-json benchmarks/results/large-scale-10m.json \
-  --k-sweep-json benchmarks/results/k-sweep.json \
-  --n-sweep-json benchmarks/results/n-sweep.json \
-  --auto-k-json benchmarks/results/auto-k-methods.json \
-  --output-dir docs/assets
-```
-
-## Packaging and release
-
-The repository already includes publication artifacts for:
-
-- `manylinux_2_28` wheels for `x86_64` and `aarch64`
-- macOS wheels for `x86_64` and `arm64`
-- CPython `3.10` through `3.13`
-- source distributions
-
-Relevant files:
-
-- `.github/workflows/ci.yml`
-- `.github/workflows/release.yml`
-- `rust-toolchain.toml`
-
-The release workflow builds wheels with `openblas-static` enabled so binary installs are as self-contained as practical.
-
-### Releasing to PyPI
-
-The PyPI project name is `clostera`.
-
-Once the one-time PyPI Trusted Publisher setup is done for:
-
-- owner: `BaseModelAI`
-- repository: `clostera`
-- workflow: `.github/workflows/release.yml`
-- environment: `pypi`
-
-the normal release path is:
-
-```bash
-python scripts/release.py 1.0.3 --commit --tag --push
-```
-
-That updates the version in the release metadata, creates the release commit, creates tag `v1.0.3`, and pushes both to `origin`. The tag push triggers the GitHub release workflow, which builds the wheels and publishes them to PyPI.
-
-## Original project and related work
-
-### Original implementation
-
-- Original repository: <https://github.com/DwangoMediaVillage/pqkmeans>
-- Original project page: <https://yusukematsui.me/project/pqkmeans/pqkmeans.html>
-- Original paper: <https://arxiv.org/abs/1709.03708>
-
-### Core papers behind this repo
-
-- Jégou, Douze, Schmid. *Product Quantization for Nearest Neighbor Search*. IEEE TPAMI 2011. <https://ieeexplore.ieee.org/document/5432202/>
-- Ge, He, Ke, Sun. *Optimized Product Quantization*. IEEE TPAMI 2014. <https://www.microsoft.com/en-us/research/wp-content/uploads/2013/11/pami13opq.pdf>
-
-### Useful related reading
-
-- André, Kégl, Szegedy. *Accelerated Nearest Neighbor Search with Quick ADC*. <https://arxiv.org/abs/1704.07355>
-- André et al. *Quicker ADC: Unlocking the Hidden Potential of Product Quantization with SIMD*. <https://arxiv.org/abs/1812.09162>
-- Matsui, Uchida, Jégou, Satoh. *A Survey of Product Quantization*. <https://www.jstage.jst.go.jp/article/mta/6/1/6_2/_article>
-
-## Verification
-
-Current local verification commands:
-
-```bash
-python -m maturin develop --release
-cargo test --release
-pytest -q
-cargo check --no-default-features --features openblas-static
-cargo bench --bench core_bench
-```
+On macOS, the default build links against Accelerate. On Linux, the default build uses the system BLAS path detected by `pkg-config` or falls back to `-lopenblas`. Explicit Cargo features remain available for OpenBLAS system/static builds.

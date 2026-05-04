@@ -155,6 +155,11 @@ def test_pareto_auto_selector_v2_covers_guardrail_modes() -> None:
         _select_pareto_auto_mode_v2(630_000, 384, 14, "cosine")
         == "quality+hybrid-L4+pq4-fastscan-lut-cluster"
     )
+    assert (
+        _select_pareto_auto_mode_v2(630_000, 384, 32, "cosine")
+        == "quality+hybrid-L4+pq4-fastscan-lut-cluster"
+    )
+    assert _select_pareto_auto_mode_v2(127_600, 384, 64, "sqeuclidean") == "clostera-dense-exact-row"
     assert _select_pareto_auto_mode_v2(1_000_000, 128, 512, "sqeuclidean") == "quality+hybrid-L16"
     assert _select_pareto_auto_mode_v2(18_846, 384, 40, "sqeuclidean") == "clostera-dense-exact-random"
     assert _select_pareto_auto_mode_v2(1_024, 32, 2, "sqeuclidean") == "clostera-dense-exact-nredo"
