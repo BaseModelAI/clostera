@@ -73,6 +73,68 @@ pub fn pca_quantile_indices(data: ArrayView2<'_, f32>, k: usize) -> Result<Vec<u
     Ok(selected)
 }
 
+pub fn variance_quantile_indices(data: ArrayView2<'_, f32>, k: usize) -> Result<Vec<usize>> {
+    if data.nrows() < k {
+        return Err(invalid_argument(
+            "cannot initialize more centers than samples",
+        ));
+    }
+    if data.ncols() == 0 {
+        return Err(invalid_argument("data must have at least one column"));
+    }
+
+    let mut means = vec![0.0f64; data.ncols()];
+    let mut squared = vec![0.0f64; data.ncols()];
+    for row in data.outer_iter() {
+        for (feature, &value) in row.iter().enumerate() {
+            let value = value as f64;
+            means[feature] += value;
+            squared[feature] += value * value;
+        }
+    }
+    let inv_rows = 1.0 / data.nrows() as f64;
+    let axis = (0..data.ncols())
+        .max_by(|&left, &right| {
+            let left_mean = means[left] * inv_rows;
+            let right_mean = means[right] * inv_rows;
+            let left_var = squared[left] * inv_rows - left_mean * left_mean;
+            let right_var = squared[right] * inv_rows - right_mean * right_mean;
+            left_var.total_cmp(&right_var)
+        })
+        .unwrap_or(0);
+
+    let mut order: Vec<usize> = (0..data.nrows()).collect();
+    order.sort_unstable_by(|&left, &right| data[[left, axis]].total_cmp(&data[[right, axis]]));
+    quantile_selection_from_order(order, k, data.nrows())
+}
+
+fn quantile_selection_from_order(order: Vec<usize>, k: usize, rows: usize) -> Result<Vec<usize>> {
+    let mut used = vec![false; rows];
+    let mut selected = Vec::with_capacity(k);
+
+    for center_idx in 0..k {
+        let target_pos =
+            (((center_idx as f64 + 0.5) * rows as f64 / k as f64).floor() as usize).min(rows - 1);
+
+        let mut cursor = target_pos;
+        while cursor < order.len() && used[order[cursor]] {
+            cursor += 1;
+        }
+        if cursor == order.len() {
+            cursor = target_pos;
+            while used[order[cursor]] && cursor > 0 {
+                cursor -= 1;
+            }
+        }
+
+        let choice = order[cursor];
+        used[choice] = true;
+        selected.push(choice);
+    }
+
+    Ok(selected)
+}
+
 pub fn identity(size: usize) -> Array2<f32> {
     let mut matrix = Array2::<f32>::zeros((size, size));
     for idx in 0..size {

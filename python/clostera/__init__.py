@@ -1,3 +1,23 @@
-from .api import Clusterer, OPQEncoder, OPQMeans, PQEncoder, PQKMeans
+from .api import (
+    Clusterer,
+    DenseKMeans,
+    OPQEncoder,
+    OPQMeans,
+    PQEncoder,
+    PQKMeans,
+    available_algorithms,
+    available_metrics,
+    simd_runtime,
+)
 
-__all__ = ["Clusterer", "PQEncoder", "PQKMeans", "OPQEncoder", "OPQMeans"]
+__all__ = [
+    "Clusterer",
+    "DenseKMeans",
+    "PQEncoder",
+    "PQKMeans",
+    "OPQEncoder",
+    "OPQMeans",
+    "available_algorithms",
+    "available_metrics",
+    "simd_runtime",
+]

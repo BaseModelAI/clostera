@@ -1,15 +1,23 @@
 use ndarray::Array1;
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::autok::{AutoKMethod, analyze_k_candidates as analyze_k_candidates_impl};
 use crate::error::ClosteraError;
-use crate::{PqKMeans, ProductQuantizer};
+use crate::simd::simd_runtime_label;
+use crate::{DenseKMeans, InitMethod, PqKMeans, ProductQuantizer};
 
 fn to_py_err(error: ClosteraError) -> PyErr {
     PyValueError::new_err(error.to_string())
+}
+
+#[pyfunction]
+fn simd_runtime() -> &'static str {
+    simd_runtime_label()
 }
 
 #[pyclass(module = "clostera._clostera", name = "_RustProductQuantizer")]
@@ -63,6 +71,16 @@ impl PyProductQuantizer {
 
     fn fit(&mut self, data: PyReadonlyArray2<'_, f32>) -> PyResult<()> {
         self.inner.fit(data.as_array()).map_err(to_py_err)
+    }
+
+    fn fit_weighted(
+        &mut self,
+        data: PyReadonlyArray2<'_, f32>,
+        sample_weight: PyReadonlyArray1<'_, f32>,
+    ) -> PyResult<()> {
+        self.inner
+            .fit_weighted(data.as_array(), sample_weight.as_array())
+            .map_err(to_py_err)
     }
 
     fn encode<'py>(
@@ -136,10 +154,131 @@ pub struct PyPqKMeans {
     inner: PqKMeans,
 }
 
+#[pyclass(module = "clostera._clostera", name = "_RustDenseKMeans")]
+pub struct PyDenseKMeans {
+    inner: DenseKMeans,
+}
+
+#[pymethods]
+impl PyDenseKMeans {
+    #[new]
+    #[pyo3(signature = (k, iterations=20, seed=0, verbose=false, init="kmeans++", early_stopping=false, spherical=false))]
+    fn new(
+        k: usize,
+        iterations: usize,
+        seed: u64,
+        verbose: bool,
+        init: &str,
+        early_stopping: bool,
+        spherical: bool,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            inner: DenseKMeans::new(
+                k,
+                iterations,
+                seed,
+                verbose,
+                InitMethod::parse(init).map_err(to_py_err)?,
+                early_stopping,
+                spherical,
+            )
+            .map_err(to_py_err)?,
+        })
+    }
+
+    fn fit(&mut self, data: PyReadonlyArray2<'_, f32>) -> PyResult<()> {
+        self.inner.fit(data.as_array()).map_err(to_py_err)
+    }
+
+    fn fit_predict<'py>(
+        &mut self,
+        py: Python<'py>,
+        data: PyReadonlyArray2<'py, f32>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        self.inner.fit(data.as_array()).map_err(to_py_err)?;
+        let output = Array1::from_iter(
+            self.inner
+                .labels()
+                .iter()
+                .copied()
+                .map(|label| label as u32),
+        );
+        Ok(output.into_pyarray(py))
+    }
+
+    fn predict<'py>(
+        &self,
+        py: Python<'py>,
+        data: PyReadonlyArray2<'py, f32>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        let labels = self.inner.predict(data.as_array()).map_err(to_py_err)?;
+        let output = Array1::from_iter(labels.into_iter().map(|label| label as u32));
+        Ok(output.into_pyarray(py))
+    }
+
+    fn set_cluster_centers(&mut self, centers: PyReadonlyArray2<'_, f32>) -> PyResult<()> {
+        self.inner
+            .set_centers(centers.as_array().to_owned())
+            .map_err(to_py_err)
+    }
+
+    #[getter]
+    fn cluster_centers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f32>>> {
+        Ok(self
+            .inner
+            .centers()
+            .map_err(to_py_err)?
+            .to_owned()
+            .into_pyarray(py))
+    }
+
+    #[getter]
+    fn labels<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<u32>> {
+        let output = Array1::from_iter(
+            self.inner
+                .labels()
+                .iter()
+                .copied()
+                .map(|label| label as u32),
+        );
+        output.into_pyarray(py)
+    }
+
+    #[getter]
+    fn inertia_history<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        Array1::from_vec(self.inner.inertia_history().to_vec()).into_pyarray(py)
+    }
+
+    #[getter]
+    fn k(&self) -> usize {
+        self.inner.k()
+    }
+
+    #[getter]
+    fn iterations(&self) -> usize {
+        self.inner.iterations()
+    }
+
+    #[getter]
+    fn seed(&self) -> u64 {
+        self.inner.seed()
+    }
+
+    #[getter]
+    fn verbose(&self) -> bool {
+        self.inner.verbose()
+    }
+
+    #[getter]
+    fn spherical(&self) -> bool {
+        self.inner.spherical()
+    }
+}
+
 #[pymethods]
 impl PyPqKMeans {
     #[new]
-    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824))]
+    #[pyo3(signature = (codewords, k, iterations=20, seed=0, verbose=false, lookup_table_bytes=1_073_741_824, rotation=None, init="farthest_first", early_stopping=false, spherical=false))]
     fn new(
         codewords: PyReadonlyArray3<'_, f32>,
         k: usize,
@@ -147,15 +286,23 @@ impl PyPqKMeans {
         seed: u64,
         verbose: bool,
         lookup_table_bytes: usize,
+        rotation: Option<PyReadonlyArray2<'_, f32>>,
+        init: &str,
+        early_stopping: bool,
+        spherical: bool,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: PqKMeans::new(
+            inner: PqKMeans::new_with_options_and_spherical(
                 codewords.as_array().to_owned(),
+                rotation.map(|value| value.as_array().to_owned()),
                 k,
                 iterations,
                 seed,
                 verbose,
                 lookup_table_bytes,
+                InitMethod::parse(init).map_err(to_py_err)?,
+                early_stopping,
+                spherical,
             )
             .map_err(to_py_err)?,
         })
@@ -163,6 +310,21 @@ impl PyPqKMeans {
 
     fn fit(&mut self, codes: PyReadonlyArray2<'_, u8>) -> PyResult<()> {
         self.inner.fit(codes.as_array()).map_err(to_py_err)
+    }
+
+    fn fit_adc(&mut self, codes: PyReadonlyArray2<'_, u8>) -> PyResult<()> {
+        self.inner.fit_adc(codes.as_array()).map_err(to_py_err)
+    }
+
+    fn fit_hybrid(
+        &mut self,
+        codes: PyReadonlyArray2<'_, u8>,
+        vectors: PyReadonlyArray2<'_, f32>,
+        refine_exact_top_l: usize,
+    ) -> PyResult<()> {
+        self.inner
+            .fit_hybrid(codes.as_array(), vectors.as_array(), refine_exact_top_l)
+            .map_err(to_py_err)
     }
 
     #[staticmethod]
@@ -265,6 +427,34 @@ impl PyPqKMeans {
         Ok(output.into_pyarray(py))
     }
 
+    fn predict_adc<'py>(
+        &self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        let labels = self
+            .inner
+            .predict_adc(codes.as_array())
+            .map_err(to_py_err)?;
+        let output = Array1::from_iter(labels.into_iter().map(|label| label as u32));
+        Ok(output.into_pyarray(py))
+    }
+
+    fn predict_hybrid<'py>(
+        &self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+        vectors: PyReadonlyArray2<'py, f32>,
+        refine_exact_top_l: usize,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        let labels = self
+            .inner
+            .predict_hybrid(codes.as_array(), vectors.as_array(), refine_exact_top_l)
+            .map_err(to_py_err)?;
+        let output = Array1::from_iter(labels.into_iter().map(|label| label as u32));
+        Ok(output.into_pyarray(py))
+    }
+
     fn fit_predict<'py>(
         &mut self,
         py: Python<'py>,
@@ -281,9 +471,51 @@ impl PyPqKMeans {
         Ok(output.into_pyarray(py))
     }
 
+    fn fit_predict_adc<'py>(
+        &mut self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        self.inner.fit_adc(codes.as_array()).map_err(to_py_err)?;
+        let output = Array1::from_iter(
+            self.inner
+                .labels()
+                .iter()
+                .copied()
+                .map(|label| label as u32),
+        );
+        Ok(output.into_pyarray(py))
+    }
+
+    fn fit_predict_hybrid<'py>(
+        &mut self,
+        py: Python<'py>,
+        codes: PyReadonlyArray2<'py, u8>,
+        vectors: PyReadonlyArray2<'py, f32>,
+        refine_exact_top_l: usize,
+    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
+        self.inner
+            .fit_hybrid(codes.as_array(), vectors.as_array(), refine_exact_top_l)
+            .map_err(to_py_err)?;
+        let output = Array1::from_iter(
+            self.inner
+                .labels()
+                .iter()
+                .copied()
+                .map(|label| label as u32),
+        );
+        Ok(output.into_pyarray(py))
+    }
+
     fn set_cluster_centers(&mut self, centers: PyReadonlyArray2<'_, u8>) -> PyResult<()> {
         self.inner
             .set_cluster_centers(centers.as_array().to_owned())
+            .map_err(to_py_err)
+    }
+
+    fn set_dense_cluster_centers(&mut self, centers: PyReadonlyArray2<'_, f32>) -> PyResult<()> {
+        self.inner
+            .set_dense_cluster_centers(centers.as_array().to_owned())
             .map_err(to_py_err)
     }
 
@@ -292,6 +524,16 @@ impl PyPqKMeans {
         Ok(self
             .inner
             .cluster_centers()
+            .map_err(to_py_err)?
+            .to_owned()
+            .into_pyarray(py))
+    }
+
+    #[getter]
+    fn dense_cluster_centers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f32>>> {
+        Ok(self
+            .inner
+            .dense_cluster_centers()
             .map_err(to_py_err)?
             .to_owned()
             .into_pyarray(py))
@@ -348,6 +590,8 @@ impl PyPqKMeans {
 #[pymodule]
 fn _clostera(_py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProductQuantizer>()?;
+    module.add_class::<PyDenseKMeans>()?;
     module.add_class::<PyPqKMeans>()?;
+    module.add_function(wrap_pyfunction!(simd_runtime, module)?)?;
     Ok(())
 }

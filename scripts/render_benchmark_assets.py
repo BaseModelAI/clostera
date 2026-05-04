@@ -103,7 +103,7 @@ def cluster_cmap(cluster_count: int) -> plt.matplotlib.colors.ListedColormap:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Render static benchmark figures for README and notebook usage.")
+    parser = argparse.ArgumentParser(description="Render static benchmark figures for README usage.")
     parser.add_argument("--suite-json", type=Path, required=True)
     parser.add_argument("--large-json", type=Path, required=True)
     parser.add_argument("--k-sweep-json", type=Path, required=True)
@@ -693,8 +693,8 @@ def render_hero_asset(args: argparse.Namespace, suite_payload: dict, large_paylo
         width=0.88,
         height=0.09,
         headline=f"{auto_k_exact}/{auto_k_total}",
-        title="exact K recovery with k=None",
-        detail="Centroid silhouette won every committed auto-K benchmark case",
+        title="retired auto-K checkpoint",
+        detail="Kept as historical benchmark context; production now requires explicit K",
         accent=phosphor_green_soft,
         facecolor=card_face,
         edgecolor=card_edge,
@@ -776,6 +776,8 @@ def render_original_style_teaser(output_path: Path) -> None:
 
     pq_clusterer = clostera.Clusterer(
         k=k,
+        metric="euclidean",
+        algorithm="clostera-default",
         num_subquantizers=2,
         codebook_size=32,
         iterations=18,
@@ -788,7 +790,8 @@ def render_original_style_teaser(output_path: Path) -> None:
 
     fast_clusterer = clostera.Clusterer(
         k=k,
-        fastest=True,
+        metric="euclidean",
+        algorithm="clostera-fastest",
         num_subquantizers=2,
         codebook_size=32,
         iterations=18,

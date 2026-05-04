@@ -8,6 +8,7 @@ use crate::error::{Result, invalid_argument};
 use crate::pqkmeans::{PqKMeans, compute_codeword_distances, distance_index};
 
 const EPSILON: f64 = 1.0e-12;
+const AUTOK_ASSIGN_CHUNK_ROWS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoKMethod {
@@ -109,63 +110,82 @@ pub fn analyze_k_candidates(
     let codeword_distances =
         std::sync::Arc::<[f32]>::from(compute_codeword_distances(codewords.view()));
 
-    let mut inertia = Vec::with_capacity(candidate_ks.len());
-    let mut bic = Vec::with_capacity(candidate_ks.len());
-    let mut davies_bouldin = Vec::with_capacity(candidate_ks.len());
-    let mut centroid_silhouette = Vec::with_capacity(candidate_ks.len());
-    let mut min_cluster_size = Vec::with_capacity(candidate_ks.len());
-    let mut max_cluster_size = Vec::with_capacity(candidate_ks.len());
-
-    for (offset, &k) in candidate_ks.iter().enumerate() {
-        let mut clusterer = PqKMeans::with_codeword_distances(
-            codewords.clone(),
-            std::sync::Arc::clone(&codeword_distances),
-            k,
-            iterations,
-            seed.wrapping_add(offset as u64),
-            verbose,
-            lookup_table_bytes,
-        )?;
-        clusterer.fit(sampled_codes.view())?;
-
-        let centers = clusterer.cluster_centers()?.to_owned();
-        let summary = summarize_assignments(
-            sampled_codes.view(),
-            centers.view(),
-            &codeword_distances,
-            codewords.dim().0,
-            codewords.dim().1,
-        )?;
-        let sizes = cluster_sizes(&summary.labels, k);
-
-        let total_sse = summary
-            .best_distances
-            .iter()
-            .map(|&value| value as f64)
-            .sum::<f64>();
-        inertia.push(total_sse / sample_size as f64);
-        bic.push(compute_bic(
-            total_sse,
-            sample_size,
-            k,
-            codewords.dim().0 * codewords.dim().2,
-        ));
-        davies_bouldin.push(compute_davies_bouldin(
-            centers.view(),
-            &summary.labels,
-            &sizes,
-            &summary.best_distances,
-            &codeword_distances,
-            codewords.dim().0,
-            codewords.dim().1,
-        ));
-        centroid_silhouette.push(compute_centroid_silhouette(
-            &summary.best_distances,
-            &summary.second_best_distances,
-        ));
-        min_cluster_size.push(sizes.iter().copied().min().unwrap_or(0));
-        max_cluster_size.push(sizes.iter().copied().max().unwrap_or(0));
+    struct CandidateMetrics {
+        offset: usize,
+        inertia: f64,
+        bic: f64,
+        davies_bouldin: f64,
+        centroid_silhouette: f64,
+        min_cluster_size: usize,
+        max_cluster_size: usize,
     }
+
+    let mut metrics = candidate_ks
+        .par_iter()
+        .enumerate()
+        .map(|(offset, &k)| -> Result<CandidateMetrics> {
+            let mut clusterer = PqKMeans::with_codeword_distances(
+                codewords.clone(),
+                std::sync::Arc::clone(&codeword_distances),
+                None,
+                k,
+                iterations,
+                seed.wrapping_add(offset as u64),
+                verbose,
+                lookup_table_bytes,
+            )?;
+            clusterer.fit(sampled_codes.view())?;
+
+            let centers = clusterer.cluster_centers()?.to_owned();
+            let summary = summarize_assignments(
+                sampled_codes.view(),
+                centers.view(),
+                &codeword_distances,
+                codewords.dim().0,
+                codewords.dim().1,
+            )?;
+            let sizes = cluster_sizes(&summary.labels, k);
+
+            let total_sse = summary
+                .best_distances
+                .iter()
+                .map(|&value| value as f64)
+                .sum::<f64>();
+            Ok(CandidateMetrics {
+                offset,
+                inertia: total_sse / sample_size as f64,
+                bic: compute_bic(
+                    total_sse,
+                    sample_size,
+                    k,
+                    codewords.dim().0 * codewords.dim().2,
+                ),
+                davies_bouldin: compute_davies_bouldin(
+                    centers.view(),
+                    &summary.labels,
+                    &sizes,
+                    &summary.best_distances,
+                    &codeword_distances,
+                    codewords.dim().0,
+                    codewords.dim().1,
+                ),
+                centroid_silhouette: compute_centroid_silhouette(
+                    &summary.best_distances,
+                    &summary.second_best_distances,
+                ),
+                min_cluster_size: sizes.iter().copied().min().unwrap_or(0),
+                max_cluster_size: sizes.iter().copied().max().unwrap_or(0),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    metrics.sort_unstable_by_key(|row| row.offset);
+
+    let inertia: Vec<f64> = metrics.iter().map(|row| row.inertia).collect();
+    let bic: Vec<f64> = metrics.iter().map(|row| row.bic).collect();
+    let davies_bouldin: Vec<f64> = metrics.iter().map(|row| row.davies_bouldin).collect();
+    let centroid_silhouette: Vec<f64> = metrics.iter().map(|row| row.centroid_silhouette).collect();
+    let min_cluster_size: Vec<usize> = metrics.iter().map(|row| row.min_cluster_size).collect();
+    let max_cluster_size: Vec<usize> = metrics.iter().map(|row| row.max_cluster_size).collect();
 
     let elbow = compute_elbow_scores(&candidate_ks, &inertia);
 
@@ -250,26 +270,33 @@ fn summarize_assignments(
     let mut best_distances = vec![0.0f32; codes.nrows()];
     let mut second_best_distances = vec![0.0f32; codes.nrows()];
     labels
-        .par_iter_mut()
-        .zip(best_distances.par_iter_mut())
-        .zip(second_best_distances.par_iter_mut())
-        .zip(code_slice.par_chunks(num_subquantizers).take(codes.nrows()))
+        .par_chunks_mut(AUTOK_ASSIGN_CHUNK_ROWS)
+        .zip(best_distances.par_chunks_mut(AUTOK_ASSIGN_CHUNK_ROWS))
+        .zip(second_best_distances.par_chunks_mut(AUTOK_ASSIGN_CHUNK_ROWS))
+        .enumerate()
         .for_each_init(
             || vec![0.0f32; k],
-            |buffer, (((label, best_distance), second_best_distance), code_row)| {
-                let first_offset = (code_row[0] as usize) * k;
-                buffer.copy_from_slice(&lookup_tables[first_offset..first_offset + k]);
-                for subspace in 1..num_subquantizers {
-                    let row_offset = (subspace * codebook_size + code_row[subspace] as usize) * k;
-                    for cluster in 0..k {
-                        buffer[cluster] += lookup_tables[row_offset + cluster];
+            |buffer, (chunk_idx, ((label_chunk, best_chunk), second_chunk))| {
+                let row_start = chunk_idx * AUTOK_ASSIGN_CHUNK_ROWS;
+                for lane in 0..label_chunk.len() {
+                    let row_idx = row_start + lane;
+                    let code_row =
+                        &code_slice[row_idx * num_subquantizers..(row_idx + 1) * num_subquantizers];
+                    let first_offset = (code_row[0] as usize) * k;
+                    buffer.copy_from_slice(&lookup_tables[first_offset..first_offset + k]);
+                    for subspace in 1..num_subquantizers {
+                        let row_offset =
+                            (subspace * codebook_size + code_row[subspace] as usize) * k;
+                        for cluster in 0..k {
+                            buffer[cluster] += lookup_tables[row_offset + cluster];
+                        }
                     }
-                }
 
-                let (best_label, best_value, second_value) = best_two(buffer);
-                *label = best_label;
-                *best_distance = best_value;
-                *second_best_distance = second_value;
+                    let (best_label, best_value, second_value) = best_two(buffer);
+                    label_chunk[lane] = best_label;
+                    best_chunk[lane] = best_value;
+                    second_chunk[lane] = second_value;
+                }
             },
         );
 

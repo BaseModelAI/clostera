@@ -1,5 +1,5 @@
-use _clostera::{PqKMeans, ProductQuantizer};
-use ndarray::Array2;
+use _clostera::{InitMethod, PqKMeans, ProductQuantizer};
+use ndarray::{Array1, Array2, ArrayView2};
 use rand::{SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 
@@ -60,6 +60,28 @@ fn pq_encode_decode_is_deterministic() {
 }
 
 #[test]
+fn pq_weighted_fit_matches_unweighted_with_unit_weights() {
+    let (vectors, _) = synthetic_vectors(9, 4, 40, 16);
+    let weights = Array1::<f32>::ones(vectors.nrows());
+    let mut unweighted = ProductQuantizer::new(4, 16, 5, 9, 0).unwrap();
+    let mut weighted = ProductQuantizer::new(4, 16, 5, 9, 0).unwrap();
+
+    unweighted.fit(vectors.view()).unwrap();
+    weighted
+        .fit_weighted(vectors.view(), weights.view())
+        .unwrap();
+
+    assert_eq!(
+        unweighted.codewords().unwrap(),
+        weighted.codewords().unwrap()
+    );
+    assert_eq!(
+        unweighted.encode(vectors.view()).unwrap(),
+        weighted.encode(vectors.view()).unwrap()
+    );
+}
+
+#[test]
 fn pqkmeans_recovers_cluster_structure() {
     let (vectors, truth) = synthetic_vectors(11, 4, 64, 24);
     let mut encoder = ProductQuantizer::new(6, 24, 8, 11, 0).unwrap();
@@ -86,6 +108,220 @@ fn pqkmeans_recovers_cluster_structure() {
     assert_eq!(clusterer.cluster_centers().unwrap().dim(), (4, 6));
 }
 
+#[test]
+fn dense_adc_path_exposes_dense_and_encoded_centers() {
+    let (vectors, truth) = synthetic_vectors(13, 4, 48, 24);
+    let mut encoder = ProductQuantizer::new(6, 16, 6, 13, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+
+    let mut clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        4,
+        6,
+        13,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    clusterer.fit_adc(codes.view()).unwrap();
+
+    assert_eq!(clusterer.cluster_centers().unwrap().dim(), (4, 6));
+    assert_eq!(clusterer.dense_cluster_centers().unwrap().dim(), (4, 24));
+    let labels = clusterer.predict_adc(codes.view()).unwrap();
+    assert_eq!(labels, clusterer.labels());
+    assert!(majority_purity(&labels, &truth, 4) > 0.95);
+}
+
+#[test]
+fn hybrid_top_l_k_matches_bruteforce_dense_assignment_for_fixed_centers() {
+    let (vectors, _) = synthetic_vectors(17, 4, 32, 16);
+    let mut encoder = ProductQuantizer::new(4, 16, 6, 17, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let centers = seeded_dense_centers(vectors.view(), 4, 32);
+
+    let mut clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        4,
+        6,
+        17,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    clusterer
+        .set_dense_cluster_centers(centers.clone())
+        .unwrap();
+
+    let actual = clusterer
+        .predict_hybrid(codes.view(), vectors.view(), 4)
+        .unwrap();
+    let expected = brute_force_dense_labels(vectors.view(), centers.view());
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn hybrid_top_l_one_matches_adc_top_one_for_fixed_centers() {
+    let (vectors, _) = synthetic_vectors(23, 5, 32, 20);
+    let mut encoder = ProductQuantizer::new(5, 16, 6, 23, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let centers = seeded_dense_centers(vectors.view(), 5, 32);
+
+    let mut clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        5,
+        6,
+        23,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    clusterer.set_dense_cluster_centers(centers).unwrap();
+
+    let adc = clusterer.predict_adc(codes.view()).unwrap();
+    let hybrid = clusterer
+        .predict_hybrid(codes.view(), vectors.view(), 1)
+        .unwrap();
+    assert_eq!(hybrid, adc);
+}
+
+#[test]
+fn hybrid_pq4_packed_top_l_matches_direct_adc_shortlist() {
+    let (vectors, _) = synthetic_vectors(37, 5, 40, 20);
+    let mut encoder = ProductQuantizer::new(5, 16, 6, 37, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let centers = seeded_dense_centers(vectors.view(), 5, 40);
+
+    let mut packed_clusterer = PqKMeans::new(
+        encoder.codewords().unwrap().to_owned(),
+        5,
+        6,
+        37,
+        false,
+        1 << 26,
+    )
+    .unwrap();
+    packed_clusterer
+        .set_dense_cluster_centers(centers.clone())
+        .unwrap();
+
+    let mut direct_clusterer =
+        PqKMeans::new(encoder.codewords().unwrap().to_owned(), 5, 6, 37, false, 0).unwrap();
+    direct_clusterer.set_dense_cluster_centers(centers).unwrap();
+
+    assert_eq!(
+        packed_clusterer
+            .predict_hybrid(codes.view(), vectors.view(), 2)
+            .unwrap(),
+        direct_clusterer
+            .predict_hybrid(codes.view(), vectors.view(), 2)
+            .unwrap()
+    );
+}
+
+#[test]
+fn spherical_hybrid_keeps_dense_centers_normalized() {
+    let rows = 96;
+    let dim = 16;
+    let mut vectors = Array2::from_shape_fn((rows, dim), |(row, col)| {
+        ((row * 17 + col * 11 + 5) % 101) as f32 / 23.0 + 0.01
+    });
+    for mut row in vectors.outer_iter_mut() {
+        let norm = row.iter().map(|value| value * value).sum::<f32>().sqrt();
+        row.mapv_inplace(|value| value / norm);
+    }
+
+    let mut encoder = ProductQuantizer::new(4, 16, 5, 41, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+    let mut clusterer = PqKMeans::new_with_options_and_spherical(
+        encoder.codewords().unwrap().to_owned(),
+        None,
+        6,
+        5,
+        41,
+        false,
+        1 << 26,
+        InitMethod::FarthestFirst,
+        false,
+        true,
+    )
+    .unwrap();
+    clusterer
+        .fit_hybrid(codes.view(), vectors.view(), 3)
+        .unwrap();
+
+    for center in clusterer.dense_cluster_centers().unwrap().outer_iter() {
+        let norm = center.iter().map(|value| value * value).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1.0e-4, "center norm was {norm}");
+    }
+}
+
+#[test]
+fn pqkmeans_supports_configurable_initialization_methods() {
+    let (vectors, _) = synthetic_vectors(29, 4, 32, 16);
+    let mut encoder = ProductQuantizer::new(4, 16, 5, 29, 0).unwrap();
+    encoder.fit(vectors.view()).unwrap();
+    let codes = encoder.encode(vectors.view()).unwrap();
+
+    for init_method in [
+        InitMethod::FarthestFirst,
+        InitMethod::KMeansPlusPlus,
+        InitMethod::Random,
+    ] {
+        let mut clusterer = PqKMeans::new_with_options(
+            encoder.codewords().unwrap().to_owned(),
+            None,
+            4,
+            5,
+            29,
+            false,
+            1 << 26,
+            init_method,
+            false,
+        )
+        .unwrap();
+        clusterer.fit(codes.view()).unwrap();
+        assert_eq!(clusterer.labels().len(), codes.nrows());
+        assert_eq!(clusterer.cluster_centers().unwrap().dim(), (4, 4));
+    }
+}
+
+#[test]
+fn pqkmeans_conservative_early_stopping_shortens_stable_runs() {
+    let codewords = ndarray::Array3::from_shape_vec(
+        (2, 4, 1),
+        vec![0.0, 10.0, 20.0, 30.0, 0.0, 10.0, 20.0, 30.0],
+    )
+    .unwrap();
+    let mut code_data = Vec::new();
+    for _ in 0..64 {
+        code_data.extend_from_slice(&[0, 0]);
+        code_data.extend_from_slice(&[3, 3]);
+    }
+    let codes = Array2::from_shape_vec((128, 2), code_data).unwrap();
+
+    let mut clusterer = PqKMeans::new_with_options(
+        codewords,
+        None,
+        2,
+        20,
+        31,
+        false,
+        1 << 20,
+        InitMethod::FarthestFirst,
+        true,
+    )
+    .unwrap();
+    clusterer.fit(codes.view()).unwrap();
+
+    assert!(clusterer.inertia_history().len() < 20);
+    assert!(clusterer.inertia_history().len() >= 5);
+}
+
 fn majority_purity(predicted: &[usize], truth: &[usize], clusters: usize) -> f32 {
     let mut counts = vec![vec![0usize; clusters]; clusters];
     for (&predicted_label, &truth_label) in predicted.iter().zip(truth.iter()) {
@@ -96,6 +332,48 @@ fn majority_purity(predicted: &[usize], truth: &[usize], clusters: usize) -> f32
         .map(|row| row.into_iter().max().unwrap_or(0))
         .sum();
     correct as f32 / truth.len() as f32
+}
+
+fn seeded_dense_centers(
+    vectors: ArrayView2<'_, f32>,
+    clusters: usize,
+    points_per_cluster: usize,
+) -> Array2<f32> {
+    let mut centers = Array2::<f32>::zeros((clusters, vectors.ncols()));
+    for cluster in 0..clusters {
+        centers
+            .row_mut(cluster)
+            .assign(&vectors.row(cluster * points_per_cluster));
+    }
+    centers
+}
+
+fn brute_force_dense_labels(
+    vectors: ArrayView2<'_, f32>,
+    centers: ArrayView2<'_, f32>,
+) -> Vec<usize> {
+    vectors
+        .outer_iter()
+        .map(|row| {
+            let mut best_cluster = 0usize;
+            let mut best_distance = f32::INFINITY;
+            for (cluster, center) in centers.outer_iter().enumerate() {
+                let distance = row
+                    .iter()
+                    .zip(center.iter())
+                    .map(|(left, right)| {
+                        let diff = left - right;
+                        diff * diff
+                    })
+                    .sum::<f32>();
+                if distance < best_distance {
+                    best_distance = distance;
+                    best_cluster = cluster;
+                }
+            }
+            best_cluster
+        })
+        .collect()
 }
 
 #[test]

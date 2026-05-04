@@ -4,14 +4,14 @@ build-backend = "maturin"
 
 [project]
 name = "clostera"
-version = "1.0.4"
-description = "Modern Rust rewrite of the original pqkmeans project for large-scale clustering with numpy and parquet workflows"
+version = "1.0.5"
+description = "Rust-native high-performance clustering for large vector datasets with NumPy and parquet workflows"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Jacek Dąbrowski", email = "ponythewhite@gmail.com" }]
 maintainers = [{ name = "BaseModelAI" }]
-keywords = ["clustering", "product-quantization", "pqkmeans", "vector-search", "rust", "parquet"]
+keywords = ["clustering", "product-quantization", "vector-search", "rust", "parquet"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",
@@ -46,19 +46,21 @@ dev = [
   "matplotlib>=3.9",
 ]
 benchmarks = [
+  "datasets>=2.20",
+  "faiss-cpu>=1.8",
+  "h5py>=3.11",
   "matplotlib>=3.9",
+  "open_clip_torch>=2.24",
   "pandas>=2.2",
-  "scikit-learn>=1.5",
+  "pqkmeans",
+  "psutil>=5.9",
+  "pyarrow>=15",
+  "scikit-learn>=1.4",
+  "sentence-transformers>=3.0",
+  "torch>=2.4",
+  "torchvision>=0.19",
+  "transformers>=4.45",
 ]
-notebook = [
-  "ipykernel>=6.29",
-  "jupyterlab>=4.2",
-  "matplotlib>=3.9",
-  "nbformat>=5.10",
-  "pandas>=2.2",
-  "scikit-learn>=1.5",
-]
-
 [tool.maturin]
 python-source = "python"
 module-name = "clostera._clostera"

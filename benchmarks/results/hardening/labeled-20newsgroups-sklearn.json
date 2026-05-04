@@ -1,0 +1,271 @@
+{
+  "hardware": {
+    "cpu_model": "AMD EPYC 9575F 64-Core Processor",
+    "physical_cores": 128,
+    "logical_cores": 256,
+    "ram_gb": 2267,
+    "ram_speed": "5600 MT/s",
+    "storage": "/dev/sda         28T   18T  9.0T  67% /data",
+    "os": "Linux 6.8.0-106-generic",
+    "blas_backend": "OpenBLAS",
+    "threads": {
+      "blas": 128,
+      "omp": 128,
+      "rayon": 128
+    },
+    "cpu_governor": "performance",
+    "turbo_boost": "enabled",
+    "date_utc": "2026-04-25T10:00:13Z"
+  },
+  "versions": {
+    "python": "3.12.3",
+    "numpy": "2.4.4",
+    "pyarrow": "24.0.0",
+    "psutil": "7.2.2",
+    "scikit_learn": "1.8.0",
+    "sentence_transformers": "5.4.1",
+    "datasets": "4.8.4",
+    "open_clip_torch": "3.3.0",
+    "clostera": "1.0.4",
+    "pqkmeans": "1.0.6",
+    "faiss_cpu": "1.13.2",
+    "faiss_compile_options": "OPTIMIZE AVX512 "
+  },
+  "thread_budget": 128,
+  "seed": 7,
+  "warmup_runs": 1,
+  "timed_runs": 3,
+  "datasets": [
+    {
+      "dataset": "20newsgroups",
+      "dataset_dir": "/benchmark/clostera/datasets/labeled/20newsgroups",
+      "manifest": {
+        "dataset": "20newsgroups",
+        "source": "sklearn.datasets.fetch_20newsgroups",
+        "rows": 18846,
+        "dim": 384,
+        "class_count": 20,
+        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_revision": "c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
+        "embedding_backend": "sentence-transformers",
+        "normalized_l2": true,
+        "cache_root": "/benchmark/clostera/cache/datasets",
+        "raw_fingerprint": "1af1f32d006af7b26ddcca31ac65dba1d24d9e8abc5555255236dd428523250a",
+        "class_names": [
+          "alt.atheism",
+          "comp.graphics",
+          "comp.os.ms-windows.misc",
+          "comp.sys.ibm.pc.hardware",
+          "comp.sys.mac.hardware",
+          "comp.windows.x",
+          "misc.forsale",
+          "rec.autos",
+          "rec.motorcycles",
+          "rec.sport.baseball",
+          "rec.sport.hockey",
+          "sci.crypt",
+          "sci.electronics",
+          "sci.med",
+          "sci.space",
+          "soc.religion.christian",
+          "talk.politics.guns",
+          "talk.politics.mideast",
+          "talk.politics.misc",
+          "talk.religion.misc"
+        ]
+      },
+      "num_subquantizers": 24,
+      "codebook_size": 256,
+      "pq_iterations": 8,
+      "cluster_iterations": 20,
+      "opq_iterations": 3,
+      "k_grid": [
+        10,
+        20,
+        40,
+        80
+      ],
+      "benchmarks": {
+        "sklearn-minibatch-kmeans": {
+          "20": {
+            "raw_runs": [
+              {
+                "method": "sklearn-minibatch-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.43451942782849073,
+                "end_to_end_seconds": 0.43451942782849073,
+                "peak_rss_bytes": 493907968,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14405.607421875,
+                "adjusted_rand_index": 0.39844016670693133,
+                "normalized_mutual_info": 0.5649823205493694,
+                "v_measure": 0.5649823205493694,
+                "homogeneity": 0.5606338194581858,
+                "completeness": 0.5693988063998687,
+                "purity": 0.5633556192295447
+              },
+              {
+                "method": "sklearn-minibatch-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.4543661130592227,
+                "end_to_end_seconds": 0.4543661130592227,
+                "peak_rss_bytes": 494202880,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14405.607421875,
+                "adjusted_rand_index": 0.39844016670693133,
+                "normalized_mutual_info": 0.5649823205493694,
+                "v_measure": 0.5649823205493694,
+                "homogeneity": 0.5606338194581858,
+                "completeness": 0.5693988063998687,
+                "purity": 0.5633556192295447
+              },
+              {
+                "method": "sklearn-minibatch-kmeans",
+                "k": 20,
+                "final_cluster_count": 20,
+                "pq_fit_seconds": 0.0,
+                "encode_seconds": 0.0,
+                "cluster_seconds": 0.4342144699767232,
+                "end_to_end_seconds": 0.4342144699767232,
+                "peak_rss_bytes": 494575616,
+                "reconstruction_mse_sample": 0.0,
+                "inertia_sample": 14405.607421875,
+                "adjusted_rand_index": 0.39844016670693133,
+                "normalized_mutual_info": 0.5649823205493694,
+                "v_measure": 0.5649823205493694,
+                "homogeneity": 0.5606338194581858,
+                "completeness": 0.5693988063998687,
+                "purity": 0.5633556192295447
+              }
+            ],
+            "method": "sklearn-minibatch-kmeans",
+            "k": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "final_cluster_count": {
+              "median": 20.0,
+              "min": 20.0,
+              "max": 20.0,
+              "std": 0.0
+            },
+            "pq_fit_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "encode_seconds": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "cluster_seconds": {
+              "median": 0.43451942782849073,
+              "min": 0.4342144699767232,
+              "max": 0.4543661130592227,
+              "std": 0.01154752955443688
+            },
+            "end_to_end_seconds": {
+              "median": 0.43451942782849073,
+              "min": 0.4342144699767232,
+              "max": 0.4543661130592227,
+              "std": 0.01154752955443688
+            },
+            "peak_rss_bytes": {
+              "median": 494202880.0,
+              "min": 493907968.0,
+              "max": 494575616.0,
+              "std": 334579.1050817928
+            },
+            "reconstruction_mse_sample": {
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0,
+              "std": 0.0
+            },
+            "inertia_sample": {
+              "median": 14405.607421875,
+              "min": 14405.607421875,
+              "max": 14405.607421875,
+              "std": 0.0
+            },
+            "adjusted_rand_index": {
+              "median": 0.39844016670693133,
+              "min": 0.39844016670693133,
+              "max": 0.39844016670693133,
+              "std": 0.0
+            },
+            "normalized_mutual_info": {
+              "median": 0.5649823205493694,
+              "min": 0.5649823205493694,
+              "max": 0.5649823205493694,
+              "std": 0.0
+            },
+            "v_measure": {
+              "median": 0.5649823205493694,
+              "min": 0.5649823205493694,
+              "max": 0.5649823205493694,
+              "std": 0.0
+            },
+            "homogeneity": {
+              "median": 0.5606338194581858,
+              "min": 0.5606338194581858,
+              "max": 0.5606338194581858,
+              "std": 0.0
+            },
+            "completeness": {
+              "median": 0.5693988063998687,
+              "min": 0.5693988063998687,
+              "max": 0.5693988063998687,
+              "std": 0.0
+            },
+            "purity": {
+              "median": 0.5633556192295447,
+              "min": 0.5633556192295447,
+              "max": 0.5633556192295447,
+              "std": 0.0
+            }
+          }
+        }
+      },
+      "auto_k": {
+        "true_k": 20,
+        "candidates": [
+          10,
+          20,
+          40,
+          80
+        ],
+        "sample_size": 18846,
+        "selected_by_method": {
+          "bic": 80,
+          "davies_bouldin": 80,
+          "centroid_silhouette": 40,
+          "elbow": 40
+        },
+        "absolute_error": {
+          "bic": 60,
+          "davies_bouldin": 60,
+          "centroid_silhouette": 20,
+          "elbow": 20
+        },
+        "exact_match_by_method": {
+          "bic": false,
+          "davies_bouldin": false,
+          "centroid_silhouette": false,
+          "elbow": false
+        }
+      }
+    }
+  ]
+}

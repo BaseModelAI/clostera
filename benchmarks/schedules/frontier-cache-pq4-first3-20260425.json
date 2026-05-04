@@ -1,0 +1,120 @@
+{
+  "label": "frontier-cache-pq4-first3-20260425",
+  "created_at_utc": "2026-04-25T20:58:24.084414+00:00",
+  "host": "benchmark-host",
+  "threads": 128,
+  "taskset": "0-127",
+  "repo": "/benchmark/clostera/repo",
+  "dataset_root": "/benchmark/clostera/datasets/labeled",
+  "results_root": "/benchmark/clostera/results",
+  "logs_root": "/benchmark/clostera/logs",
+  "implemented_jobs": [
+    {
+      "name": "frontier-cache-pq4-first3-20260425-auto",
+      "simd_mode": "auto",
+      "datasets": [
+        "fashion-mnist",
+        "20newsgroups",
+        "ag-news"
+      ],
+      "variants": [
+        "fastest+speed-wins",
+        "fastest+pq4",
+        "fastest+pq4-fastscan",
+        "quality+adc",
+        "quality+adc+pq4",
+        "quality+adc+pq4-fastscan",
+        "quality+adc+nredo",
+        "quality+hybrid-L2",
+        "quality+hybrid-L4",
+        "quality+hybrid-L4+pq4",
+        "quality+hybrid-L4+pq4-fastscan",
+        "quality+hybrid-L8",
+        "quality+hybrid-L16"
+      ],
+      "command": "cd /benchmark/clostera/repo && TMPDIR=/benchmark/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=auto VIRTUAL_ENV=/benchmark/clostera/venv PATH=/benchmark/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /benchmark/clostera/datasets/labeled/fashion-mnist --dataset-dir /benchmark/clostera/datasets/labeled/20newsgroups --dataset-dir /benchmark/clostera/datasets/labeled/ag-news --output-json /benchmark/clostera/results/frontier-cache-pq4-first3-20260425-auto.json --hardware-profile /benchmark/clostera/results/frontier-cache-pq4-first3-20260425-auto.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode auto --variants fastest+speed-wins,fastest+pq4,fastest+pq4-fastscan,quality+adc,quality+adc+pq4,quality+adc+pq4-fastscan,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L4+pq4-fastscan,quality+hybrid-L8,quality+hybrid-L16 > /benchmark/clostera/logs/frontier-cache-pq4-first3-20260425-auto.log 2>&1"
+    },
+    {
+      "name": "frontier-cache-pq4-first3-20260425-avx2",
+      "simd_mode": "avx2",
+      "datasets": [
+        "fashion-mnist",
+        "20newsgroups",
+        "ag-news"
+      ],
+      "variants": [
+        "fastest+speed-wins",
+        "fastest+pq4",
+        "fastest+pq4-fastscan",
+        "quality+adc",
+        "quality+adc+pq4",
+        "quality+adc+pq4-fastscan",
+        "quality+adc+nredo",
+        "quality+hybrid-L2",
+        "quality+hybrid-L4",
+        "quality+hybrid-L4+pq4",
+        "quality+hybrid-L4+pq4-fastscan",
+        "quality+hybrid-L8",
+        "quality+hybrid-L16"
+      ],
+      "command": "cd /benchmark/clostera/repo && TMPDIR=/benchmark/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=avx2 VIRTUAL_ENV=/benchmark/clostera/venv PATH=/benchmark/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /benchmark/clostera/datasets/labeled/fashion-mnist --dataset-dir /benchmark/clostera/datasets/labeled/20newsgroups --dataset-dir /benchmark/clostera/datasets/labeled/ag-news --output-json /benchmark/clostera/results/frontier-cache-pq4-first3-20260425-avx2.json --hardware-profile /benchmark/clostera/results/frontier-cache-pq4-first3-20260425-avx2.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode avx2 --variants fastest+speed-wins,fastest+pq4,fastest+pq4-fastscan,quality+adc,quality+adc+pq4,quality+adc+pq4-fastscan,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L4+pq4-fastscan,quality+hybrid-L8,quality+hybrid-L16 > /benchmark/clostera/logs/frontier-cache-pq4-first3-20260425-avx2.log 2>&1"
+    },
+    {
+      "name": "frontier-cache-pq4-first3-20260425-avx512",
+      "simd_mode": "avx512",
+      "datasets": [
+        "fashion-mnist",
+        "20newsgroups",
+        "ag-news"
+      ],
+      "variants": [
+        "fastest+speed-wins",
+        "fastest+pq4",
+        "fastest+pq4-fastscan",
+        "quality+adc",
+        "quality+adc+pq4",
+        "quality+adc+pq4-fastscan",
+        "quality+adc+nredo",
+        "quality+hybrid-L2",
+        "quality+hybrid-L4",
+        "quality+hybrid-L4+pq4",
+        "quality+hybrid-L4+pq4-fastscan",
+        "quality+hybrid-L8",
+        "quality+hybrid-L16"
+      ],
+      "command": "cd /benchmark/clostera/repo && TMPDIR=/benchmark/clostera/tmp RAYON_NUM_THREADS=128 OPENBLAS_NUM_THREADS=128 OMP_NUM_THREADS=128 MKL_NUM_THREADS=128 BLIS_NUM_THREADS=128 CLOSTERA_SIMD=avx512 VIRTUAL_ENV=/benchmark/clostera/venv PATH=/benchmark/clostera/venv/bin:$HOME/.cargo/bin:$PATH taskset -c 0-127 python scripts/benchmark_clostera_variants.py --dataset-dir /benchmark/clostera/datasets/labeled/fashion-mnist --dataset-dir /benchmark/clostera/datasets/labeled/20newsgroups --dataset-dir /benchmark/clostera/datasets/labeled/ag-news --output-json /benchmark/clostera/results/frontier-cache-pq4-first3-20260425-avx512.json --hardware-profile /benchmark/clostera/results/frontier-cache-pq4-first3-20260425-avx512.hardware.json --threads 128 --warmup-runs 0 --timed-runs 1 --simd-mode avx512 --variants fastest+speed-wins,fastest+pq4,fastest+pq4-fastscan,quality+adc,quality+adc+pq4,quality+adc+pq4-fastscan,quality+adc+nredo,quality+hybrid-L2,quality+hybrid-L4,quality+hybrid-L4+pq4,quality+hybrid-L4+pq4-fastscan,quality+hybrid-L8,quality+hybrid-L16 > /benchmark/clostera/logs/frontier-cache-pq4-first3-20260425-avx512.log 2>&1"
+    }
+  ],
+  "future_lanes": [
+    {
+      "name": "pq4-fastscan",
+      "status": "benchmarkable",
+      "reason": "Packed 4-bit blocked layout, quantized u8 lookup tables, and AVX2/AVX-512/NEON shuffle kernels are implemented behind CLOSTERA_PQ4_FASTSCAN."
+    },
+    {
+      "name": "pq4-fastscan+hybrid",
+      "status": "codec-variant-benchmarkable",
+      "reason": "Hybrid can benchmark PQ4 codebooks now; packed top-L shortlist kernels and exact-refine parity tests remain next."
+    },
+    {
+      "name": "avq-cosine",
+      "status": "planned",
+      "reason": "Requires metric-aware PQ training and cosine/dot-product objective selection."
+    },
+    {
+      "name": "soar-redundant-shortlist",
+      "status": "planned",
+      "reason": "Requires redundant representation generation and integration with hybrid top-L assignment."
+    },
+    {
+      "name": "rabitq-encoder",
+      "status": "planned",
+      "reason": "Requires a new Rust quantizer family and distance estimator tests."
+    },
+    {
+      "name": "turboquant-encoder",
+      "status": "planned",
+      "reason": "Requires data-oblivious rotation/scalar quantizer implementation and ANN-to-clustering objective tests."
+    }
+  ]
+}

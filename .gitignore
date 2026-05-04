@@ -10,3 +10,5 @@
 *.so
 *.dylib
 *.egg-info/
+machine.yaml
+logs/
