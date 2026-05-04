@@ -69,8 +69,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runner-script", type=str, default="scripts/benchmark_grand_clustering_sweep.py")
     parser.add_argument("--repo-root", type=Path, default=Path("/data/jack.dabrowski/clostera/repo"))
     parser.add_argument("--base-root", type=Path, default=Path("/data/jack.dabrowski/clostera"))
-    parser.add_argument("--threads", type=int, default=128)
-    parser.add_argument("--taskset", type=str, default="0-127")
+    parser.add_argument("--threads", type=int, default=64)
+    parser.add_argument("--taskset", type=str, default="0-63")
     parser.add_argument("--simd-mode", choices=["auto", "scalar", "avx2", "avx512", "neon"], default="auto")
     parser.add_argument("--train-rows", type=int, default=131_072)
     parser.add_argument("--sample-rows", type=int, default=32_768)
@@ -201,12 +201,19 @@ if [ -f "$HOME/.cargo/env" ]; then
 fi
 export RAYON_NUM_THREADS={args.threads}
 export OPENBLAS_NUM_THREADS={args.threads}
+export GOTO_NUM_THREADS={args.threads}
 export OMP_NUM_THREADS={args.threads}
+export OMP_THREAD_LIMIT={args.threads}
+export OMP_DYNAMIC=FALSE
 export MKL_NUM_THREADS={args.threads}
+export MKL_DYNAMIC=FALSE
 export BLIS_NUM_THREADS={args.threads}
+export NUMEXPR_NUM_THREADS={args.threads}
+export VECLIB_MAXIMUM_THREADS={args.threads}
 export OMP_PROC_BIND=spread
 export OMP_PLACES=cores
 export CLOSTERA_SIMD={shell_quote(args.simd_mode)}
+export CLOSTERA_CPU_AFFINITY={shell_quote(args.taskset)}
 echo "started {args.label} $(date --iso-8601=seconds) on $(hostname)" > {shell_quote(log_path)}
 set +e
 {command} >> {shell_quote(log_path)} 2>&1

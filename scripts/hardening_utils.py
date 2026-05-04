@@ -108,18 +108,39 @@ def library_versions() -> dict[str, Any]:
     return versions
 
 
+THREAD_ENV_VARS = (
+    "OPENBLAS_NUM_THREADS",
+    "GOTO_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "OMP_THREAD_LIMIT",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "RAYON_NUM_THREADS",
+)
+
+
 def set_thread_environment(threads: int, *, faiss_module: Any | None = None) -> dict[str, int]:
     text = str(int(threads))
-    os.environ["OPENBLAS_NUM_THREADS"] = text
-    os.environ["OMP_NUM_THREADS"] = text
-    os.environ["MKL_NUM_THREADS"] = text
-    os.environ["BLIS_NUM_THREADS"] = text
-    os.environ["RAYON_NUM_THREADS"] = text
+    for key in THREAD_ENV_VARS:
+        os.environ[key] = text
+    os.environ["OMP_DYNAMIC"] = "FALSE"
     os.environ["OMP_PROC_BIND"] = "spread"
     os.environ["OMP_PLACES"] = "cores"
+    os.environ["MKL_DYNAMIC"] = "FALSE"
     if faiss_module is not None:
         faiss_module.omp_set_num_threads(int(threads))
-    return {"blas": int(threads), "omp": int(threads), "rayon": int(threads)}
+    return {
+        "blas": int(threads),
+        "openblas": int(threads),
+        "omp": int(threads),
+        "mkl": int(threads),
+        "blis": int(threads),
+        "numexpr": int(threads),
+        "veclib": int(threads),
+        "rayon": int(threads),
+    }
 
 
 def read_lscpu_field(field: str) -> str | None:

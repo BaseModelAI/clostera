@@ -42,7 +42,7 @@ def test_clusterer_parquet_fit_transform_respects_max_ram(tmp_path: Path) -> Non
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
 
-    clusterer = clostera.Clusterer(k=4)
+    clusterer = clostera.Clusterer(k=4, metric="euclidean")
     predicted = clusterer.fit_transform(
         parquet_path,
         batch_size=128,
@@ -73,7 +73,7 @@ def test_parquet_cluster_respects_max_ram_with_implicit_temp_codes(tmp_path: Pat
     assert ari > 0.9
 
 
-def test_parquet_auto_k_respects_max_ram(tmp_path: Path) -> None:
+def test_parquet_pq_cluster_respects_max_ram_with_explicit_k(tmp_path: Path) -> None:
     vectors, truth = synthetic_vectors(seed=16, clusters=5, points_per_cluster=160, dim=40, spread=0.05)
     parquet_path = tmp_path / "vectors.parquet"
     write_numeric_column_parquet(parquet_path, vectors)
@@ -83,11 +83,9 @@ def test_parquet_auto_k_respects_max_ram(tmp_path: Path) -> None:
 
     clusterer = clostera.PQKMeans(
         encoder=encoder,
-        k=None,
+        k=5,
         iterations=8,
         seed=16,
-        auto_k_candidates=[3, 4, 5, 6, 7],
-        auto_k_sample_rows=640,
     )
     predicted = clusterer.fit_predict(
         parquet_path,
@@ -96,6 +94,7 @@ def test_parquet_auto_k_respects_max_ram(tmp_path: Path) -> None:
     )
 
     assert clusterer.selected_k_ == 5
+    assert clusterer.k_selection_ is None
     ari = adjusted_rand_score(truth, predicted)
     assert ari > 0.88
 

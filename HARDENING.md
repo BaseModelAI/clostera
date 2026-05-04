@@ -74,9 +74,9 @@ Three FAISS configurations, each matched to the equivalent clostera mode:
 
 | FAISS configuration | clostera counterpart | Purpose |
 |---|---|---|
-| `faiss.Kmeans(d, k, niter, seed, nredo=1)` with `gpu=False` | `Clusterer(k=K, fastest=True)` configured for plain float k-means equivalent | Apples-to-apples vanilla k-means at scale |
-| `faiss.ProductQuantizer(d, M, nbits=log2(Ks))` train + assign in PQ space | `PQEncoder` + `PQKMeans` (i.e. `Clusterer(fastest=True)`) | PQ-space clustering, the original `pqkmeans` proposition |
-| `faiss.OPQMatrix(d, M)` + `faiss.ProductQuantizer` train + assign | `OPQEncoder` + `OPQMeans` (i.e. default `Clusterer(...)`) | OPQ quality path |
+| `faiss.Kmeans(d, k, niter, seed, nredo=1)` with `gpu=False` | `Clusterer(k=K, metric=metric, algorithm="clostera-dense-exact-row")` | Apples-to-apples vanilla k-means at scale |
+| `faiss.ProductQuantizer(d, M, nbits=log2(Ks))` train + assign in PQ space | `PQEncoder` + `PQKMeans` or `Clusterer(k=K, metric=metric, algorithm="clostera-fastest")` | PQ-space clustering, the original `pqkmeans` proposition |
+| `faiss.OPQMatrix(d, M)` + `faiss.ProductQuantizer` train + assign | `OPQEncoder` + `OPQMeans` or an explicit OPQ-backed `Clusterer(k=K, metric=metric, algorithm=...)` | OPQ quality path |
 | `faiss.IndexIVFPQ` training (centroids only, ignore search) | `Clusterer` for IVF-style centroid training | Optional: shows clostera's clustering applied to ANN-prep workflow |
 
 ### 3.2 Parameter matching protocol
@@ -336,7 +336,7 @@ The README is currently writing checks the benchmarks don't cash. Fix that. The 
 
 - A confident, opinionated voice. This isn't `numpy`'s README. Some personality is allowed.
 - The historical framing: *the original `pqkmeans` proved an idea, this is its modern implementation.* That's a real story.
-- Architecture details that matter to users: Rust core, NEON kernels, parquet streaming, OPQ default, auto-K, deterministic seeds.
+- Architecture details that matter to users: Rust core, NEON kernels, parquet streaming, explicit metric selection, automatic algorithm selection, deterministic seeds.
 - The `Clusterer` zero-tuning quick start. It's good API design and should be the first code block.
 - The full parameter reference. It's thorough and useful.
 
@@ -348,7 +348,7 @@ These are the worst offenders. Delete or replace each:
 - "**They told you that clustering massive high-dimensional vector collections on a single machine was a fool's errand. They said you needed a cluster, a distributed headache, and a cloud bill large enough to ruin your week. They were wrong.**" → cut entirely. Replace with one sentence stating what the library does.
 - "**The Miracle of 30.8x: Bending Time**" → "**Performance**". Numbers in tables, not in headings.
 - "**The Alchemy of Memory: Zero-RAM Scaling**" → "**Out-of-core workflows**".
-- "**The Oracle of K**" → "**Automatic K selection**".
+- "**The Oracle of K**" → remove until auto-K has current benchmark coverage.
 - "**The Obsidian Core**" → "**Architecture**".
 - "**The Benchmarks of Truth**" → "**Benchmarks**".
 - "**Welcome to the 🦋 Clostera era.**" → cut.
@@ -371,14 +371,14 @@ pip install clostera
 Then, in this order:
 
 1. **A 5-line "what / when / why" block.** What it is, when to use it (vs. FAISS), why it exists.
-2. **Quick start** — the existing `Clusterer(k=None)` example. Keep it.
+2. **Quick start** — `Clusterer(k=..., metric=..., algorithm="auto")`.
 3. **Headline benchmark table** — clostera vs FAISS at 10M and 1B, on a real dataset. Hardware block linked underneath. **No table without a hardware block.**
 4. **When to use clostera vs FAISS** — a small decision matrix. Honesty here is a competitive advantage.
 5. **Features** — bullet list, not three paragraphs of metaphor.
 6. **Architecture** — keep the existing technical content, lose the section title flourish.
 7. **Quality benchmarks** — Track 2 results, with FAISS in every table.
 8. **Scale benchmarks** — Track 1 + Track 3 results.
-9. **Auto-K** — honest results on real labeled datasets.
+9. **Algorithm auto-mode** — honest selector results across `N`, `D`, `K`, and metric.
 10. **API reference** — keep as-is, it's solid.
 11. **Reproducing benchmarks** — one block per benchmark.
 12. **Limitations** — new section. See §8.5.
@@ -391,7 +391,7 @@ Put this near the top. It's the single most credibility-restoring addition you c
 | If you need... | Use |
 |---|---|
 | Plain float k-means at any scale | **FAISS** (`faiss.Kmeans`) |
-| PQ-space clustering with auto-K, parquet streaming, RAM bounds | **clostera** |
+| PQ-space clustering with parquet streaming and RAM bounds | **clostera** |
 | OPQ-space clustering with first-class Apple Silicon support | **clostera** |
 | Cluster + index together for ANN search | **FAISS** (`IndexIVFPQ`) |
 | The lowest possible reconstruction MSE at given M, Ks | Whichever wins on your data — see Track 2 tables |

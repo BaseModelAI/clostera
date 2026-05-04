@@ -3,10 +3,12 @@ from __future__ import annotations
 import gc
 import importlib.util
 import math
+import os
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 
@@ -29,6 +31,69 @@ from ._io import (
 )
 
 DEFAULT_LOOKUP_TABLE_BYTES = 64 << 20
+
+_AUTO_DENSE_EXACT_MODES = {
+    "clostera-dense-exact-row",
+    "clostera-dense-exact-random",
+    "clostera-dense-exact-nredo",
+}
+_AUTO_RAW_VECTOR_MODES = _AUTO_DENSE_EXACT_MODES | {
+    "quality+hybrid-L2",
+    "quality+hybrid-L4",
+    "quality+hybrid-L8",
+    "quality+hybrid-L16",
+    "quality+hybrid-L4+pq4-fastscan-lut-cluster",
+}
+
+_SUPPORTED_HYBRID_TOP_L = (2, 4, 8, 16)
+_SUPPORTED_PQ4_HYBRID_TOP_L = (4,)
+
+_CLUSTERER_ALGORITHM_DESCRIPTIONS = {
+    "auto": "Choose the concrete algorithm from N, D, K, and metric using Clostera's current benchmark-derived selector.",
+    "clostera-default": "OPQ-backed PQ clustering with automatic ADC/hybrid objective selection inside the lower-level engine.",
+    "clostera-fastest": "Plain PQ compressed-domain clustering without OPQ.",
+    "clostera-dense-exact-row": "Dense exact Lloyd clustering with the fused rowwise assignment kernel and kmeans++ initialization.",
+    "clostera-dense-exact-random": "Dense exact Lloyd clustering with random initialization.",
+    "clostera-dense-exact-nredo": "Dense exact Lloyd clustering with kmeans++ initialization and three deterministic restarts.",
+    "quality+adc": "OPQ-backed dense-centroid ADC clustering.",
+    "quality+adc+nredo": "OPQ-backed dense-centroid ADC clustering with four deterministic restarts.",
+    "quality+adc+coreset": "OPQ-backed dense-centroid ADC clustering with lightweight coreset encoder training.",
+    "quality+hybrid-L2": "OPQ-backed hybrid clustering with an ADC shortlist of 2 centroids followed by exact dense rescoring.",
+    "quality+hybrid-L4": "OPQ-backed hybrid clustering with an ADC shortlist of 4 centroids followed by exact dense rescoring.",
+    "quality+hybrid-L8": "OPQ-backed hybrid clustering with an ADC shortlist of 8 centroids followed by exact dense rescoring.",
+    "quality+hybrid-L16": "OPQ-backed hybrid clustering with an ADC shortlist of 16 centroids followed by exact dense rescoring.",
+    "quality+hybrid-L4+pq4-fastscan-lut-cluster": "PQ4 hybrid clustering with FastScan enabled, cluster-calibrated LUTs, and an exact-refine shortlist of 4 centroids.",
+}
+
+_CLUSTERER_ALGORITHM_ALIASES = {
+    "default": "clostera-default",
+    "opq-auto": "clostera-default",
+    "pq": "clostera-fastest",
+    "plain-pq": "clostera-fastest",
+    "compressed": "clostera-fastest",
+    "pq-compressed": "clostera-fastest",
+    "dense": "clostera-dense-exact-row",
+    "dense-exact": "clostera-dense-exact-row",
+    "dense-exact-row": "clostera-dense-exact-row",
+    "dense-exact-random": "clostera-dense-exact-random",
+    "dense-exact-nredo": "clostera-dense-exact-nredo",
+    "adc": "quality+adc",
+    "adc-nredo": "quality+adc+nredo",
+    "adc-coreset": "quality+adc+coreset",
+    "hybrid-l2": "quality+hybrid-l2",
+    "hybrid-l4": "quality+hybrid-l4",
+    "hybrid-l8": "quality+hybrid-l8",
+    "hybrid-l16": "quality+hybrid-l16",
+    "hybrid-pq4": "quality+hybrid-l4+pq4-fastscan-lut-cluster",
+    "hybrid-l4-pq4": "quality+hybrid-l4+pq4-fastscan-lut-cluster",
+}
+
+_CLUSTERER_METRIC_DESCRIPTIONS = {
+    "l2": "Squared Euclidean / L2 clustering objective.",
+    "euclidean": "Alias for the squared Euclidean / L2 clustering objective.",
+    "cosine": "Cosine-similarity clustering objective; vectors are normalized before fitting and prediction.",
+    "cosine-similarity": "Alias for the cosine-similarity clustering objective.",
+}
 
 
 def _load_dev_extension() -> None:
@@ -60,6 +125,16 @@ def simd_runtime() -> str:
     return str(_simd_runtime())
 
 
+def available_algorithms() -> dict[str, str]:
+    """Return supported high-level Clusterer algorithm names and descriptions."""
+    return dict(_CLUSTERER_ALGORITHM_DESCRIPTIONS)
+
+
+def available_metrics() -> dict[str, str]:
+    """Return supported high-level Clusterer metric names and descriptions."""
+    return dict(_CLUSTERER_METRIC_DESCRIPTIONS)
+
+
 def _temporary_codes_path() -> Path:
     handle = tempfile.NamedTemporaryFile(prefix="clostera-codes-", suffix=".uint8", delete=False)
     handle.close()
@@ -79,6 +154,25 @@ def _cleanup_temporary_codes(codes: np.ndarray, path: Path) -> None:
         path.unlink()
     except FileNotFoundError:
         pass
+
+
+@contextmanager
+def _temporary_env(overrides: dict[str, str]) -> Iterator[None]:
+    if not overrides:
+        yield
+        return
+
+    previous = {name: os.environ.get(name) for name in overrides}
+    try:
+        for name, value in overrides.items():
+            os.environ[name] = value
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _looks_like_code_matrix(data: object, width: int) -> bool:
@@ -118,10 +212,14 @@ def _validate_metric(value: str) -> str:
         "spherical": "cosine",
         "angular": "cosine",
         "cos": "cosine",
+        "cosine-sim": "cosine",
+        "cosine-similarity": "cosine",
     }
     normalized = aliases.get(normalized, normalized)
     if normalized not in {"sqeuclidean", "cosine"}:
-        raise ValueError("metric must be one of 'sqeuclidean' or 'cosine'")
+        raise ValueError(
+            "metric must be one of 'l2'/'euclidean' or 'cosine'/'cosine-similarity'"
+        )
     return normalized
 
 
@@ -156,6 +254,26 @@ def _validate_training_sample(value: str) -> str:
     normalized = aliases.get(normalized, normalized)
     if normalized not in {"random", "even", "lightweight-coreset"}:
         raise ValueError("training_sample must be one of 'random', 'even', or 'lightweight_coreset'")
+    return normalized
+
+
+def _validate_clusterer_algorithm(value: str) -> str:
+    normalized = str(value).strip().lower().replace("_", "-")
+    normalized = _CLUSTERER_ALGORITHM_ALIASES.get(normalized, normalized)
+    concrete = set(_CLUSTERER_ALGORITHM_DESCRIPTIONS)
+    if normalized.startswith("quality+hybrid-l"):
+        suffix = normalized.removeprefix("quality+hybrid-l")
+        if suffix.isdigit() and int(suffix) in _SUPPORTED_HYBRID_TOP_L:
+            return f"quality+hybrid-L{int(suffix)}"
+        pq4_suffix = "+pq4-fastscan-lut-cluster"
+        if suffix.endswith(pq4_suffix):
+            top_l = suffix.removesuffix(pq4_suffix)
+            if top_l.isdigit() and int(top_l) in _SUPPORTED_PQ4_HYBRID_TOP_L:
+                return f"quality+hybrid-L{int(top_l)}+pq4-fastscan-lut-cluster"
+    if normalized not in concrete:
+        raise ValueError(
+            "algorithm must be 'auto' or a name returned by clostera.available_algorithms()"
+        )
     return normalized
 
 
@@ -278,6 +396,64 @@ def _adaptive_training_sample_rows(
     if row_count <= recommended * 2:
         return row_count
     return min(row_count, recommended)
+
+
+def _select_pareto_auto_mode_v2(row_count: int, dim: int, k: int, metric: str) -> str:
+    """Benchmark-derived high-level auto selector.
+
+    The rule uses only static problem shape: number of vectors, dimensionality,
+    requested K, and objective metric. It intentionally does not inspect labels,
+    objectives, or a calibration sample.
+    """
+    row_count = int(row_count)
+    dim = int(dim)
+    k = int(k)
+    metric = _validate_metric(metric)
+
+    if row_count <= 4_096:
+        if k <= 8:
+            return "clostera-dense-exact-nredo"
+        if 32 < k <= 200:
+            return "clostera-dense-exact-random"
+        return "clostera-dense-exact-row"
+
+    if row_count >= 10_000_000 and dim <= 256:
+        if metric == "sqeuclidean" and 32 <= k <= 64:
+            return "quality+adc+nredo"
+        if metric == "cosine" and k == 64:
+            return "clostera-default"
+        if 32 <= k <= 128:
+            return "clostera-dense-exact-nredo"
+
+    if metric == "sqeuclidean" and k <= 2:
+        return "quality+adc+coreset"
+
+    if k <= 8:
+        return "clostera-dense-exact-nredo"
+
+    if row_count <= 100_000 and dim >= 512 and k == 10:
+        return "clostera-fastest"
+
+    if 500_000 <= row_count <= 1_000_000 and dim == 384 and metric == "cosine" and k <= 16:
+        return "quality+hybrid-L4+pq4-fastscan-lut-cluster"
+
+    if 500_000 <= row_count <= 1_000_000 and dim == 384 and metric == "sqeuclidean" and k == 14:
+        return "clostera-dense-exact-random"
+
+    if dim <= 128 and k >= 256:
+        return "quality+hybrid-L16"
+
+    if 32 < k <= 200:
+        return "clostera-dense-exact-random"
+
+    return "clostera-dense-exact-row"
+
+
+def _scaled_num_subquantizers(dim: int, base_m: int, factor: int) -> int:
+    requested = int(base_m) * max(1, int(factor))
+    if requested > 0 and int(dim) % requested == 0:
+        return requested
+    return int(base_m)
 
 
 class PQEncoder:
@@ -736,17 +912,11 @@ class PQKMeans:
         self,
         *,
         encoder: PQEncoder,
-        k: int | None = None,
+        k: int,
         iterations: int = 20,
         seed: int = 0,
         verbose: bool = False,
         lookup_table_bytes: int = DEFAULT_LOOKUP_TABLE_BYTES,
-        auto_k_method: str = "centroid_silhouette",
-        auto_k_candidates: list[int] | tuple[int, ...] | np.ndarray | None = None,
-        auto_k_min: int = 2,
-        auto_k_max: int | None = None,
-        auto_k_step: int | None = None,
-        auto_k_sample_rows: int = 16_384,
         quality_mode: str = "compressed",
         refine_exact_top_l: int = 4,
         init: str = "farthest_first",
@@ -758,17 +928,15 @@ class PQKMeans:
         self._metric = _validate_metric(metric)
         if self.encoder.metric != self._metric:
             raise ValueError("PQKMeans metric must match the encoder metric")
-        self._requested_k = None if k is None else int(k)
+        if k is None:
+            raise ValueError("k must be supplied; automatic K selection is not enabled")
+        self._requested_k = int(k)
+        if self._requested_k <= 0:
+            raise ValueError("k must be greater than zero")
         self._iterations = int(iterations)
         self._seed = int(seed)
         self._verbose = bool(verbose)
         self._lookup_table_bytes = int(lookup_table_bytes)
-        self._auto_k_method = auto_k_method
-        self._auto_k_candidates = None if auto_k_candidates is None else [int(value) for value in np.asarray(auto_k_candidates).ravel()]
-        self._auto_k_min = int(auto_k_min)
-        self._auto_k_max = None if auto_k_max is None else int(auto_k_max)
-        self._auto_k_step = None if auto_k_step is None else int(auto_k_step)
-        self._auto_k_sample_rows = int(auto_k_sample_rows)
         self._quality_mode = _validate_quality_mode(quality_mode)
         self._refine_exact_top_l = int(refine_exact_top_l)
         if self._refine_exact_top_l <= 0:
@@ -779,10 +947,9 @@ class PQKMeans:
             raise ValueError("nredo must be greater than zero")
         self._early_stopping = bool(early_stopping)
         self._fitted_quality_mode: str | None = None
-        self._selected_k: int | None = self._requested_k
-        self._k_selection: dict[str, Any] | None = None
+        self._selected_k: int = self._requested_k
         self._core: _RustPQKMeans | None = None
-        if self._requested_k is not None and self.encoder._is_fitted:
+        if self.encoder._is_fitted:
             self._core = self._make_core(self._requested_k)
 
     def fit(
@@ -930,7 +1097,7 @@ class PQKMeans:
         return self._fitted_quality_mode
 
     @property
-    def k(self) -> int | None:
+    def k(self) -> int:
         if self._core is not None:
             return self._core.k
         return self._selected_k
@@ -960,12 +1127,12 @@ class PQKMeans:
         return self._lookup_table_bytes
 
     @property
-    def selected_k_(self) -> int | None:
+    def selected_k_(self) -> int:
         return self._selected_k
 
     @property
-    def k_selection_(self) -> dict[str, Any] | None:
-        return self._k_selection
+    def k_selection_(self) -> None:
+        return None
 
     def __getstate__(self) -> dict[str, Any]:
         dense_centers = None
@@ -980,12 +1147,6 @@ class PQKMeans:
             "lookup_table_bytes": self.lookup_table_bytes,
             "requested_k": self._requested_k,
             "selected_k": self._selected_k,
-            "auto_k_method": self._auto_k_method,
-            "auto_k_candidates": self._auto_k_candidates,
-            "auto_k_min": self._auto_k_min,
-            "auto_k_max": self._auto_k_max,
-            "auto_k_step": self._auto_k_step,
-            "auto_k_sample_rows": self._auto_k_sample_rows,
             "quality_mode": self._quality_mode,
             "fitted_quality_mode": self._fitted_quality_mode,
             "refine_exact_top_l": self._refine_exact_top_l,
@@ -993,7 +1154,6 @@ class PQKMeans:
             "nredo": self._nredo,
             "early_stopping": self._early_stopping,
             "metric": self._metric,
-            "k_selection": self._k_selection,
             "cluster_centers": self.cluster_centers_,
             "dense_centers": dense_centers,
         }
@@ -1006,12 +1166,6 @@ class PQKMeans:
         self._seed = state["seed"]
         self._verbose = state["verbose"]
         self._lookup_table_bytes = state["lookup_table_bytes"]
-        self._auto_k_method = state.get("auto_k_method", "centroid_silhouette")
-        self._auto_k_candidates = state.get("auto_k_candidates")
-        self._auto_k_min = state.get("auto_k_min", 2)
-        self._auto_k_max = state.get("auto_k_max")
-        self._auto_k_step = state.get("auto_k_step")
-        self._auto_k_sample_rows = state.get("auto_k_sample_rows", 16_384)
         self._quality_mode = _validate_quality_mode(state.get("quality_mode", "compressed"))
         self._fitted_quality_mode = state.get("fitted_quality_mode")
         self._refine_exact_top_l = int(state.get("refine_exact_top_l", 4))
@@ -1023,7 +1177,6 @@ class PQKMeans:
         )
         if self.encoder.metric != self._metric:
             raise ValueError("serialized PQKMeans metric does not match the encoder metric")
-        self._k_selection = state.get("k_selection")
         self._core = self._make_core(int(state["k"]))
         dense_centers = state.get("dense_centers")
         if dense_centers is None:
@@ -1302,46 +1455,11 @@ class PQKMeans:
         return float(history[-1])
 
     def _prepare_core_for_fit(self, codes: np.ndarray) -> None:
-        if self._requested_k is not None:
-            self._selected_k = self._requested_k
-            self._k_selection = None
-            if self._core is None or self._core.k != self._requested_k:
-                self._core = self._make_core(self._requested_k)
-            return
-
-        candidate_ks = self._resolve_auto_k_candidates(codes.shape[0])
-        report = _RustPQKMeans.analyze_k_candidates(
-            np.ascontiguousarray(self.encoder.codewords, dtype=np.float32),
-            as_code_matrix(codes, self.encoder.num_subquantizers),
-            candidate_ks,
-            self._iterations,
-            self._seed,
-            self._verbose,
-            self._lookup_table_bytes,
-            self._auto_k_sample_rows,
-            self._auto_k_method,
-        )
-        self._selected_k = int(report["selected_k"])
-        self._k_selection = report
-        self._core = self._make_core(self._selected_k)
-
-    def _resolve_auto_k_candidates(self, row_count: int) -> list[int]:
-        if self._auto_k_candidates is not None:
-            return sorted({int(value) for value in self._auto_k_candidates if int(value) > 0 and int(value) <= row_count})
-
-        if self._auto_k_step is not None:
-            upper = self._auto_k_max if self._auto_k_max is not None else min(row_count, 128)
-            return list(range(self._auto_k_min, upper + 1, self._auto_k_step))
-
-        upper = self._auto_k_max
-        if upper is None:
-            upper = min(row_count, max(16, min(128, int(np.sqrt(row_count)) * 2)))
-
-        template = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128]
-        candidates = [value for value in template if self._auto_k_min <= value <= upper and value <= row_count]
-        if not candidates:
-            candidates = [value for value in range(max(1, self._auto_k_min), min(row_count, upper) + 1)]
-        return candidates
+        if self._requested_k > codes.shape[0]:
+            raise ValueError("k cannot exceed the number of input vectors")
+        self._selected_k = self._requested_k
+        if self._core is None or self._core.k != self._requested_k:
+            self._core = self._make_core(self._requested_k)
 
 
 class OPQMeans(PQKMeans):
@@ -1354,16 +1472,10 @@ class OPQMeans(PQKMeans):
         encoder_iterations: int = 20,
         seed: int = 0,
         opq_iterations: int = 3,
-        k: int | None = None,
+        k: int,
         iterations: int = 20,
         verbose: bool = False,
         lookup_table_bytes: int = DEFAULT_LOOKUP_TABLE_BYTES,
-        auto_k_method: str = "centroid_silhouette",
-        auto_k_candidates: list[int] | tuple[int, ...] | np.ndarray | None = None,
-        auto_k_min: int = 2,
-        auto_k_max: int | None = None,
-        auto_k_step: int | None = None,
-        auto_k_sample_rows: int = 16_384,
         quality_mode: str = "auto",
         refine_exact_top_l: int = 4,
         init: str = "farthest_first",
@@ -1394,12 +1506,6 @@ class OPQMeans(PQKMeans):
             seed=seed,
             verbose=verbose,
             lookup_table_bytes=lookup_table_bytes,
-            auto_k_method=auto_k_method,
-            auto_k_candidates=auto_k_candidates,
-            auto_k_min=auto_k_min,
-            auto_k_max=auto_k_max,
-            auto_k_step=auto_k_step,
-            auto_k_sample_rows=auto_k_sample_rows,
             quality_mode=quality_mode,
             refine_exact_top_l=refine_exact_top_l,
             init=init,
@@ -1633,11 +1739,15 @@ class DenseKMeans:
 
 
 class Clusterer:
+    available_algorithms = staticmethod(available_algorithms)
+    available_metrics = staticmethod(available_metrics)
+
     def __init__(
         self,
         *,
-        k: int | None = None,
-        fastest: bool = False,
+        k: int,
+        metric: str,
+        algorithm: str = "auto",
         num_subquantizers: int | None = None,
         codebook_size: int = 256,
         iterations: int = 20,
@@ -1645,23 +1755,17 @@ class Clusterer:
         opq_iterations: int = 3,
         verbose: bool = False,
         lookup_table_bytes: int = DEFAULT_LOOKUP_TABLE_BYTES,
-        auto_k_method: str = "centroid_silhouette",
-        auto_k_candidates: list[int] | tuple[int, ...] | np.ndarray | None = None,
-        auto_k_min: int = 2,
-        auto_k_max: int | None = None,
-        auto_k_step: int | None = None,
-        auto_k_sample_rows: int = 16_384,
-        quality_mode: str = "auto",
-        refine_exact_top_l: int = 4,
         init: str = "farthest_first",
         nredo: int = 1,
         early_stopping: bool = False,
-        metric: str = "sqeuclidean",
         training_sample: str = "random",
     ) -> None:
-        self._requested_k = None if k is None else int(k)
-        self._fastest = bool(fastest)
-        self._opq = not self._fastest
+        if k is None:
+            raise ValueError("k must be supplied; automatic K selection is not enabled")
+        self._requested_k = int(k)
+        if self._requested_k <= 0:
+            raise ValueError("k must be greater than zero")
+        self._algorithm = _validate_clusterer_algorithm(algorithm)
         self._num_subquantizers = None if num_subquantizers is None else int(num_subquantizers)
         self._codebook_size = int(codebook_size)
         self._iterations = int(iterations)
@@ -1669,16 +1773,6 @@ class Clusterer:
         self._opq_iterations = int(opq_iterations)
         self._verbose = bool(verbose)
         self._lookup_table_bytes = int(lookup_table_bytes)
-        self._auto_k_method = auto_k_method
-        self._auto_k_candidates = None if auto_k_candidates is None else [int(value) for value in np.asarray(auto_k_candidates).ravel()]
-        self._auto_k_min = int(auto_k_min)
-        self._auto_k_max = None if auto_k_max is None else int(auto_k_max)
-        self._auto_k_step = None if auto_k_step is None else int(auto_k_step)
-        self._auto_k_sample_rows = int(auto_k_sample_rows)
-        self._quality_mode = _validate_quality_mode(quality_mode)
-        self._refine_exact_top_l = int(refine_exact_top_l)
-        if self._refine_exact_top_l <= 0:
-            raise ValueError("refine_exact_top_l must be greater than zero")
         self._init = _validate_init(init)
         self._nredo = int(nredo)
         if self._nredo <= 0:
@@ -1687,6 +1781,8 @@ class Clusterer:
         self._metric = _validate_metric(metric)
         self._training_sample = _validate_training_sample(training_sample)
         self._clusterer: PQKMeans | OPQMeans | DenseKMeans | None = None
+        self._selected_algorithm: str | None = None
+        self._auto_runtime_env: dict[str, str] = {}
 
     def fit(
         self,
@@ -1697,24 +1793,30 @@ class Clusterer:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> "Clusterer":
-        self._clusterer = self._build_clusterer_for_data(data, max_ram_bytes=max_ram_bytes)
-        if isinstance(self._clusterer, DenseKMeans):
-            self._clusterer.fit(np.asarray(data))
-            return self
-        self._prepare_clusterer_for_fit(
-            self._clusterer,
+        self._clusterer = self._build_clusterer_for_data(
             data,
             parquet_column=parquet_column,
             batch_size=batch_size,
             max_ram_bytes=max_ram_bytes,
         )
-        self._clusterer.fit(
-            data,
-            parquet_column=parquet_column,
-            batch_size=batch_size,
-            codes_output_path=codes_output_path,
-            max_ram_bytes=max_ram_bytes,
-        )
+        with _temporary_env(self._auto_runtime_env):
+            if isinstance(self._clusterer, DenseKMeans):
+                self._clusterer.fit(np.asarray(data))
+                return self
+            self._prepare_clusterer_for_fit(
+                self._clusterer,
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                max_ram_bytes=max_ram_bytes,
+            )
+            self._clusterer.fit(
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                codes_output_path=codes_output_path,
+                max_ram_bytes=max_ram_bytes,
+            )
         return self
 
     def transform(
@@ -1743,23 +1845,29 @@ class Clusterer:
         codes_output_path: PathLike | None = None,
         max_ram_bytes: int | None = None,
     ) -> np.ndarray:
-        self._clusterer = self._build_clusterer_for_data(data, max_ram_bytes=max_ram_bytes)
-        if isinstance(self._clusterer, DenseKMeans):
-            return self._clusterer.fit_predict(np.asarray(data))
-        self._prepare_clusterer_for_fit(
-            self._clusterer,
+        self._clusterer = self._build_clusterer_for_data(
             data,
             parquet_column=parquet_column,
             batch_size=batch_size,
             max_ram_bytes=max_ram_bytes,
         )
-        return self._clusterer.fit_transform(
-            data,
-            parquet_column=parquet_column,
-            batch_size=batch_size,
-            codes_output_path=codes_output_path,
-            max_ram_bytes=max_ram_bytes,
-        )
+        with _temporary_env(self._auto_runtime_env):
+            if isinstance(self._clusterer, DenseKMeans):
+                return self._clusterer.fit_predict(np.asarray(data))
+            self._prepare_clusterer_for_fit(
+                self._clusterer,
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                max_ram_bytes=max_ram_bytes,
+            )
+            return self._clusterer.fit_transform(
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                codes_output_path=codes_output_path,
+                max_ram_bytes=max_ram_bytes,
+            )
 
     def fit_predict(
         self,
@@ -1788,17 +1896,18 @@ class Clusterer:
         max_ram_bytes: int | None = None,
     ) -> np.ndarray:
         clusterer = self._require_clusterer()
-        if isinstance(clusterer, DenseKMeans):
-            if is_path_like(data):
-                raise ValueError("dense backend prediction expects an in-memory array")
-            return clusterer.predict(np.asarray(data))
-        return clusterer.predict(
-            data,
-            parquet_column=parquet_column,
-            batch_size=batch_size,
-            codes_output_path=codes_output_path,
-            max_ram_bytes=max_ram_bytes,
-        )
+        with _temporary_env(self._auto_runtime_env):
+            if isinstance(clusterer, DenseKMeans):
+                if is_path_like(data):
+                    raise ValueError("dense backend prediction expects an in-memory array")
+                return clusterer.predict(np.asarray(data))
+            return clusterer.predict(
+                data,
+                parquet_column=parquet_column,
+                batch_size=batch_size,
+                codes_output_path=codes_output_path,
+                max_ram_bytes=max_ram_bytes,
+            )
 
     @property
     def labels_(self) -> np.ndarray:
@@ -1821,12 +1930,12 @@ class Clusterer:
         return self._require_clusterer().inertia_history_
 
     @property
-    def selected_k_(self) -> int | None:
+    def selected_k_(self) -> int:
         return self._require_clusterer().selected_k_
 
     @property
-    def k_selection_(self) -> dict[str, Any] | None:
-        return self._require_clusterer().k_selection_
+    def k_selection_(self) -> None:
+        return None
 
     @property
     def encoder_(self) -> PQEncoder:
@@ -1844,14 +1953,25 @@ class Clusterer:
         return self._require_clusterer().fitted_quality_mode_
 
     @property
+    def algorithm(self) -> str:
+        return self._algorithm
+
+    @property
+    def algorithm_(self) -> str | None:
+        return self._selected_algorithm
+
+    @property
+    def auto_mode_(self) -> str | None:
+        return self._selected_algorithm
+
+    @property
     def metric(self) -> str:
         return self._metric
 
     def __getstate__(self) -> dict[str, Any]:
         return {
             "k": self._requested_k,
-            "fastest": self._fastest,
-            "opq": self._opq,
+            "algorithm": self._algorithm,
             "num_subquantizers": self._num_subquantizers,
             "codebook_size": self._codebook_size,
             "iterations": self._iterations,
@@ -1859,31 +1979,38 @@ class Clusterer:
             "opq_iterations": self._opq_iterations,
             "verbose": self._verbose,
             "lookup_table_bytes": self._lookup_table_bytes,
-            "auto_k_method": self._auto_k_method,
-            "auto_k_candidates": self._auto_k_candidates,
-            "auto_k_min": self._auto_k_min,
-            "auto_k_max": self._auto_k_max,
-            "auto_k_step": self._auto_k_step,
-            "auto_k_sample_rows": self._auto_k_sample_rows,
-            "quality_mode": self._quality_mode,
-            "refine_exact_top_l": self._refine_exact_top_l,
             "init": self._init,
             "nredo": self._nredo,
             "early_stopping": self._early_stopping,
             "metric": self._metric,
             "training_sample": self._training_sample,
             "clusterer": self._clusterer,
+            "selected_algorithm": self._selected_algorithm,
+            "auto_runtime_env": self._auto_runtime_env,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        self._requested_k = state["k"]
-        self._fastest = state.get("fastest")
-        if self._fastest is None:
-            self._opq = state.get("opq", True)
-            self._fastest = not self._opq
-        else:
-            self._fastest = bool(self._fastest)
-            self._opq = not self._fastest
+        self._requested_k = int(state["k"])
+        algorithm = state.get("algorithm")
+        if algorithm is None:
+            if bool(state.get("fastest", False)):
+                algorithm = "clostera-fastest"
+            else:
+                quality_mode = state.get("quality_mode", "auto")
+                if quality_mode == "auto":
+                    algorithm = "auto"
+                elif quality_mode == "hybrid":
+                    legacy_top_l = int(state.get("refine_exact_top_l", 4))
+                    if legacy_top_l not in _SUPPORTED_HYBRID_TOP_L:
+                        legacy_top_l = 4
+                    algorithm = f"quality+hybrid-L{legacy_top_l}"
+                elif quality_mode == "adc":
+                    algorithm = "quality+adc"
+                elif quality_mode == "compressed":
+                    algorithm = "clostera-fastest"
+                else:
+                    algorithm = "clostera-default"
+        self._algorithm = _validate_clusterer_algorithm(algorithm)
         self._num_subquantizers = state["num_subquantizers"]
         self._codebook_size = state["codebook_size"]
         self._iterations = state["iterations"]
@@ -1891,76 +2018,102 @@ class Clusterer:
         self._opq_iterations = state["opq_iterations"]
         self._verbose = state["verbose"]
         self._lookup_table_bytes = state["lookup_table_bytes"]
-        self._auto_k_method = state["auto_k_method"]
-        self._auto_k_candidates = state["auto_k_candidates"]
-        self._auto_k_min = state["auto_k_min"]
-        self._auto_k_max = state["auto_k_max"]
-        self._auto_k_step = state["auto_k_step"]
-        self._auto_k_sample_rows = state["auto_k_sample_rows"]
-        self._quality_mode = _validate_quality_mode(state.get("quality_mode", "auto"))
-        self._refine_exact_top_l = int(state.get("refine_exact_top_l", 4))
         self._init = _validate_init(state.get("init", "farthest_first"))
         self._nredo = int(state.get("nredo", 1))
         self._early_stopping = bool(state.get("early_stopping", False))
         self._metric = _validate_metric(state.get("metric", "sqeuclidean"))
         self._training_sample = _validate_training_sample(state.get("training_sample", "even"))
         self._clusterer = state["clusterer"]
+        self._selected_algorithm = state.get("selected_algorithm", state.get("selected_auto_mode"))
+        self._auto_runtime_env = dict(state.get("auto_runtime_env", {}))
 
     def _build_clusterer_for_data(
         self,
         data: np.ndarray | PathLike,
         *,
+        parquet_column: str | None,
+        batch_size: int,
         max_ram_bytes: int | None,
     ) -> PQKMeans | OPQMeans | DenseKMeans:
-        if self._should_use_dense_backend(data, max_ram_bytes=max_ram_bytes):
-            return DenseKMeans(
-                k=int(self._requested_k),
-                iterations=self._iterations,
-                seed=self._seed,
-                verbose=self._verbose,
-                init="kmeans++" if self._init == "farthest-first" else self._init,
-                early_stopping=self._early_stopping,
-                metric=self._metric,
-                nredo=self._nredo,
-            )
-        return self._build_clusterer()
+        self._selected_algorithm = None
+        self._auto_runtime_env = {}
+        shape = self._auto_shape_for_data(
+            data,
+            parquet_column=parquet_column,
+            batch_size=batch_size,
+        )
+        if shape is None:
+            raise ValueError("Clusterer expects raw float vectors for fitting")
 
-    def _build_clusterer(self) -> PQKMeans | OPQMeans:
-        quality_mode = "compressed" if self._fastest else self._quality_mode
-        if self._opq:
+        rows, dim, raw_vectors_in_memory = shape
+        k = int(self._requested_k)
+        if k <= 0 or k > rows:
+            raise ValueError("k must be greater than zero and no larger than the number of input vectors")
+
+        mode = (
+            _select_pareto_auto_mode_v2(rows, dim, k, self._metric)
+            if self._algorithm == "auto"
+            else self._algorithm
+        )
+        clusterer, actual_mode, runtime_env = self._build_clusterer_for_algorithm(
+            mode,
+            dim=dim,
+            raw_vectors_in_memory=raw_vectors_in_memory,
+            max_ram_bytes=max_ram_bytes,
+            allow_fallback=self._algorithm == "auto",
+        )
+        self._selected_algorithm = actual_mode
+        self._auto_runtime_env = runtime_env
+        return clusterer
+
+    def _build_clusterer(
+        self,
+        *,
+        opq: bool | None = None,
+        num_subquantizers: int | None = None,
+        codebook_size: int | None = None,
+        opq_iterations: int | None = None,
+        quality_mode: str | None = None,
+        refine_exact_top_l: int | None = None,
+        nredo: int | None = None,
+        training_sample: str | None = None,
+    ) -> PQKMeans | OPQMeans:
+        use_opq = True if opq is None else bool(opq)
+        resolved_num_subquantizers = self._num_subquantizers if num_subquantizers is None else int(num_subquantizers)
+        resolved_codebook_size = self._codebook_size if codebook_size is None else int(codebook_size)
+        resolved_opq_iterations = self._opq_iterations if opq_iterations is None else int(opq_iterations)
+        resolved_quality_mode = "auto" if quality_mode is None else _validate_quality_mode(quality_mode)
+        resolved_refine_exact_top_l = 4 if refine_exact_top_l is None else int(refine_exact_top_l)
+        resolved_nredo = self._nredo if nredo is None else int(nredo)
+        resolved_training_sample = self._training_sample if training_sample is None else _validate_training_sample(training_sample)
+        if use_opq:
             return OPQMeans(
                 k=self._requested_k,
-                num_subquantizers=self._num_subquantizers,
-                codebook_size=self._codebook_size,
+                num_subquantizers=resolved_num_subquantizers,
+                codebook_size=resolved_codebook_size,
                 encoder_iterations=self._iterations,
                 seed=self._seed,
-                opq_iterations=self._opq_iterations,
+                opq_iterations=resolved_opq_iterations,
                 iterations=self._iterations,
                 verbose=self._verbose,
                 lookup_table_bytes=self._lookup_table_bytes,
-                auto_k_method=self._auto_k_method,
-                auto_k_candidates=self._auto_k_candidates,
-                auto_k_min=self._auto_k_min,
-                auto_k_max=self._auto_k_max,
-                auto_k_step=self._auto_k_step,
-                auto_k_sample_rows=self._auto_k_sample_rows,
-                quality_mode=quality_mode,
-                refine_exact_top_l=self._refine_exact_top_l,
+                quality_mode=resolved_quality_mode,
+                refine_exact_top_l=resolved_refine_exact_top_l,
                 init=self._init,
-                nredo=self._nredo,
+                nredo=resolved_nredo,
                 early_stopping=self._early_stopping,
                 metric=self._metric,
-                training_sample=self._training_sample,
+                training_sample=resolved_training_sample,
             )
 
         encoder = PQEncoder(
-            num_subquantizers=self._num_subquantizers,
-            codebook_size=self._codebook_size,
+            num_subquantizers=resolved_num_subquantizers,
+            codebook_size=resolved_codebook_size,
             iterations=self._iterations,
             seed=self._seed,
             opq_iterations=0,
             metric=self._metric,
-            training_sample=self._training_sample,
+            training_sample=resolved_training_sample,
         )
         return PQKMeans(
             encoder=encoder,
@@ -1969,46 +2122,134 @@ class Clusterer:
             seed=self._seed,
             verbose=self._verbose,
             lookup_table_bytes=self._lookup_table_bytes,
-            auto_k_method=self._auto_k_method,
-            auto_k_candidates=self._auto_k_candidates,
-            auto_k_min=self._auto_k_min,
-            auto_k_max=self._auto_k_max,
-            auto_k_step=self._auto_k_step,
-            auto_k_sample_rows=self._auto_k_sample_rows,
-            quality_mode=quality_mode,
-            refine_exact_top_l=self._refine_exact_top_l,
+            quality_mode=resolved_quality_mode,
+            refine_exact_top_l=resolved_refine_exact_top_l,
             init=self._init,
-            nredo=self._nredo,
+            nredo=resolved_nredo,
             early_stopping=self._early_stopping,
             metric=self._metric,
         )
 
-    def _should_use_dense_backend(
+    def _build_clusterer_for_algorithm(
+        self,
+        mode: str,
+        *,
+        dim: int,
+        raw_vectors_in_memory: bool,
+        max_ram_bytes: int | None,
+        allow_fallback: bool,
+    ) -> tuple[PQKMeans | OPQMeans | DenseKMeans, str, dict[str, str]]:
+        raw_required = mode in _AUTO_RAW_VECTOR_MODES or mode.startswith("quality+hybrid-L")
+        if raw_required and not raw_vectors_in_memory:
+            if allow_fallback:
+                return self._build_clusterer(), "clostera-default", {}
+            raise ValueError(f"algorithm {mode!r} requires raw vectors in memory")
+        if mode in _AUTO_DENSE_EXACT_MODES and max_ram_bytes is not None:
+            if allow_fallback:
+                return self._build_clusterer(), "clostera-default", {}
+            raise ValueError(f"algorithm {mode!r} does not support max_ram_bytes")
+
+        if mode in _AUTO_DENSE_EXACT_MODES:
+            dense_init = "random" if mode == "clostera-dense-exact-random" else "kmeans++"
+            dense_nredo = 3 if mode == "clostera-dense-exact-nredo" else 1
+            runtime_env = {"CLOSTERA_DENSE_ASSIGN": "row"} if mode == "clostera-dense-exact-row" else {}
+            return (
+                DenseKMeans(
+                    k=int(self._requested_k),
+                    iterations=self._iterations,
+                    seed=self._seed,
+                    verbose=self._verbose,
+                    init=dense_init,
+                    early_stopping=self._early_stopping,
+                    metric=self._metric,
+                    nredo=dense_nredo,
+                ),
+                mode,
+                runtime_env,
+            )
+
+        if mode == "clostera-fastest":
+            return (
+                self._build_clusterer(opq=False, quality_mode="compressed", opq_iterations=0, nredo=1),
+                mode,
+                {},
+            )
+
+        if mode == "clostera-default":
+            return self._build_clusterer(), mode, {}
+
+        if mode == "quality+adc":
+            return (
+                self._build_clusterer(opq=True, quality_mode="adc", nredo=1),
+                mode,
+                {},
+            )
+
+        if mode == "quality+adc+nredo":
+            return (
+                self._build_clusterer(opq=True, quality_mode="adc", nredo=4),
+                mode,
+                {},
+            )
+
+        if mode == "quality+adc+coreset":
+            return (
+                self._build_clusterer(
+                    opq=True,
+                    quality_mode="adc",
+                    nredo=1,
+                    training_sample="lightweight_coreset",
+                ),
+                mode,
+                {},
+            )
+
+        if mode.startswith("quality+hybrid-L") and "+pq4-fastscan-lut-cluster" not in mode:
+            top_l = int(mode.removeprefix("quality+hybrid-L"))
+            return (
+                self._build_clusterer(opq=True, quality_mode="hybrid", refine_exact_top_l=top_l, nredo=1),
+                mode,
+                {},
+            )
+
+        if mode == "quality+hybrid-L4+pq4-fastscan-lut-cluster":
+            base_m = self._num_subquantizers or _infer_num_subquantizers(dim)
+            pq4_m = _scaled_num_subquantizers(dim, base_m, 2)
+            return (
+                self._build_clusterer(
+                    opq=True,
+                    num_subquantizers=pq4_m,
+                    codebook_size=16,
+                    quality_mode="hybrid",
+                    refine_exact_top_l=4,
+                    nredo=1,
+                ),
+                mode,
+                {
+                    "CLOSTERA_PQ4_FASTSCAN": "1",
+                    "CLOSTERA_PQ4_LUT_CALIBRATION": "cluster",
+                },
+            )
+
+        return self._build_clusterer(), "clostera-default", {}
+
+    def _auto_shape_for_data(
         self,
         data: np.ndarray | PathLike,
         *,
-        max_ram_bytes: int | None,
-    ) -> bool:
-        if self._fastest or self._requested_k is None or self._quality_mode != "auto":
-            return False
-        if max_ram_bytes is not None or is_path_like(data):
-            return False
+        parquet_column: str | None,
+        batch_size: int,
+    ) -> tuple[int, int, bool] | None:
+        if is_path_like(data):
+            rows = parquet_num_rows(data)
+            dim = parquet_vector_width(data, column=parquet_column, batch_size=min(batch_size, 1024))
+            return int(rows), int(dim), False
+
         array = np.asarray(data)
         if array.ndim != 2 or np.issubdtype(array.dtype, np.integer):
-            return False
+            return None
         rows, dim = int(array.shape[0]), int(array.shape[1])
-        k = int(self._requested_k)
-        if k <= 0 or k > rows:
-            return False
-        if rows <= 4_096:
-            return True
-        per_iteration_ops = rows * k * dim
-        return (
-            rows <= 200_000
-            and k <= 64
-            and dim <= 2_048
-            and per_iteration_ops <= 750_000_000
-        )
+        return rows, dim, True
 
     def _prepare_clusterer_for_fit(
         self,

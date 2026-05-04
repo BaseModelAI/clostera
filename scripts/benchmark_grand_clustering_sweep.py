@@ -122,7 +122,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-json", type=Path, required=True)
     parser.add_argument("--hardware-profile", type=Path)
     parser.add_argument("--scratch-dir", type=Path, required=True)
-    parser.add_argument("--threads", type=int, default=128)
+    parser.add_argument("--threads", type=int, default=64)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--warmup-runs", type=int, default=0)
     parser.add_argument("--timed-runs", type=int, default=1)

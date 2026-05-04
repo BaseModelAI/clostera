@@ -62,8 +62,8 @@ This notebook is a **hands-on tutorial** for using `clostera`, the Rust rewrite 
 1. Use the high-level `Clusterer` API
 2. Cluster with a known number of clusters (`K`)
 3. Reuse a fitted model with `transform(...)`
-4. Switch to `fastest=True` when throughput matters more than OPQ quality
-5. Let `clostera` choose the number of clusters automatically with `k=None`
+4. Pick a concrete algorithm when you need one
+5. Inspect the algorithm selected by `algorithm="auto"`
 6. Stream directly from parquet
 7. Bound RAM with `numpy.memmap` and `max_ram_bytes`
 8. Drop into the advanced encoder/clusterer API when you need it
@@ -142,17 +142,17 @@ plt.show()
         markdown_cell(
             """## 2. Start with the high-level `Clusterer`
 
-For most users, this is the right entry point. `Clusterer` hides the encoder/clusterer split, fits the internal PQ or OPQ machinery for you, and gives you a simple `fit`, `transform`, and `fit_transform` surface. By default it uses the quality-first OPQ path.
+For most users, this is the right entry point. `Clusterer` hides the encoder/clusterer split and gives you a simple `fit`, `transform`, and `fit_transform` surface. Pass `K`, pass the metric, and keep `algorithm="auto"` unless you want a specific backend.
 """
         ),
         code_cell(
-            """clusterer = clostera.Clusterer(k=6)  # k = number of clusters
+            """clusterer = clostera.Clusterer(k=6, metric="euclidean")  # k = number of clusters
 labels = clusterer.fit_transform(vectors)
 ari = adjusted_rand_score(truth, labels)
 
 print("ARI:", round(ari, 4))
 print("selected_k_ (number of clusters):", clusterer.selected_k_)
-print("encoder type:", type(clusterer.encoder_).__name__)
+print("selected algorithm:", clusterer.algorithm_)
 print("clusterer type:", type(clusterer.clusterer_).__name__)
 """
         ),
@@ -171,60 +171,53 @@ print("inertia_history_:", np.round(clusterer.inertia_history_[:5], 4))
 """
         ),
         code_cell(
-            """decoded_centers = clusterer.encoder_.inverse_transform(clusterer.cluster_centers_)
+            """if isinstance(clusterer.clusterer_, clostera.DenseKMeans):
+    display_centers = clusterer.cluster_centers_
+else:
+    display_centers = clusterer.encoder_.inverse_transform(clusterer.cluster_centers_)
 
 plt.figure(figsize=(6, 5))
 plt.scatter(vectors[:, 0], vectors[:, 1], c=labels, s=10, cmap="tab10", alpha=0.4)
-plt.scatter(decoded_centers[:, 0], decoded_centers[:, 1], c="white", s=140, marker="X", edgecolors="black")
-plt.title("Cluster assignments and decoded PQ centers")
+plt.scatter(display_centers[:, 0], display_centers[:, 1], c="white", s=140, marker="X", edgecolors="black")
+plt.title("Cluster assignments and centers")
 plt.xlabel("x0")
 plt.ylabel("x1")
 plt.show()
 """
         ),
         markdown_cell(
-            """## 4. Need maximum throughput? Use `fastest=True`
+            """## 4. Pin a concrete algorithm
 
-`fastest=True` turns off OPQ and uses the plain PQ path. That usually gives the best end-to-end throughput, at the cost of somewhat worse reconstruction quality. The main speed win is in encoder training and encoding, not in the final compressed assignment loop itself.
+`algorithm="clostera-dense-exact-row"` selects one concrete backend from the public algorithm registry. Use this pattern when you deliberately want a specific implementation instead of the auto selector.
 """
         ),
         code_cell(
-            """fast_clusterer = clostera.Clusterer(k=6, fastest=True)  # k = number of clusters
-fast_labels = fast_clusterer.fit_transform(vectors)
+            """pinned_clusterer = clostera.Clusterer(k=6, metric="euclidean", algorithm="clostera-dense-exact-row")
+pinned_labels = pinned_clusterer.fit_transform(vectors)
 
-print("fastest encoder type:", type(fast_clusterer.encoder_).__name__)
-print("fastest ARI:", round(adjusted_rand_score(truth, fast_labels), 4))
+print("pinned algorithm:", pinned_clusterer.algorithm_)
+print("pinned clusterer type:", type(pinned_clusterer.clusterer_).__name__)
+print("pinned ARI:", round(adjusted_rand_score(truth, pinned_labels), 4))
 """
         ),
         markdown_cell(
-            """## 5. Let `clostera` choose the number of clusters automatically with `k=None`
+            """## 5. Let `clostera` choose the algorithm automatically
 
-If you do **not** know the cluster count in advance, pass `k=None`. Here `K` means the number of clusters. The candidate analysis runs in Rust and reuses the same encoded representation rather than re-encoding for every candidate `K`.
+Pass explicit `K` and `metric`, then keep `algorithm="auto"` to use the benchmark-derived `{N, D, K, metric}` selector.
 """
         ),
         code_cell(
-            """auto_clusterer = clostera.Clusterer(k=None)  # choose the number of clusters automatically
+            """auto_clusterer = clostera.Clusterer(k=6, metric="euclidean", algorithm="auto")
 auto_labels = auto_clusterer.fit_transform(vectors)
-auto_report = auto_clusterer.k_selection_
 
-print("selected_k_ (number of clusters):", auto_clusterer.selected_k_)
-print("selected_method:", auto_report["selected_method"])
-print("selected_by_method:", dict(auto_report["selected_by_method"]))
-print("auto-K ARI (K = number of clusters):", round(adjusted_rand_score(truth, auto_labels), 4))
+print("selected algorithm:", auto_clusterer.algorithm_)
+print("auto algorithm ARI:", round(adjusted_rand_score(truth, auto_labels), 4))
 """
         ),
         code_cell(
-            """auto_df = pd.DataFrame(
-    {
-        "k": np.asarray(auto_report["candidate_ks"], dtype=np.int32),
-        "inertia": np.asarray(auto_report["inertia"], dtype=np.float64),
-        "bic": np.asarray(auto_report["bic"], dtype=np.float64),
-        "davies_bouldin": np.asarray(auto_report["davies_bouldin"], dtype=np.float64),
-        "centroid_silhouette": np.asarray(auto_report["centroid_silhouette"], dtype=np.float64),
-        "elbow": np.asarray(auto_report["elbow"], dtype=np.float64),
-    }
+            """pd.DataFrame(
+    [{"k": auto_clusterer.selected_k_, "algorithm": auto_clusterer.algorithm_}]
 )
-auto_df
 """
         ),
         markdown_cell(
@@ -241,7 +234,7 @@ The common API accepts parquet files directly. If the file contains numeric scal
     table = pa.table({f"f{i}": pa.array(vectors[:, i]) for i in range(vectors.shape[1])})
     pq.write_table(table, parquet_path)
 
-    parquet_clusterer = clostera.Clusterer(k=6)
+    parquet_clusterer = clostera.Clusterer(k=6, metric="euclidean")
     parquet_labels = parquet_clusterer.fit_transform(
         parquet_path,
         batch_size=512,
@@ -269,7 +262,7 @@ For large raw-vector datasets, the intended out-of-core inputs are parquet files
 
     memmap_vectors = np.memmap(memmap_path, mode="r", dtype=np.float32, shape=vectors.shape)
 
-    bounded_clusterer = clostera.Clusterer(k=6)
+    bounded_clusterer = clostera.Clusterer(k=6, metric="euclidean")
     bounded_labels = bounded_clusterer.fit_transform(memmap_vectors, max_ram_bytes=768 * 1024)
 
     print("bounded encoder:", type(bounded_clusterer.encoder_).__name__)
@@ -341,9 +334,11 @@ print("pickle round-trip preserves predictions:", np.array_equal(labels, restore
             """## 10. Practical rules of thumb
 
 - Use **`Clusterer`** first unless you have a concrete reason to split the encoder from the clusterer.
-- Use **`fastest=True`** when end-to-end throughput matters more than OPQ reconstruction quality.
-- Use the default **OPQ-backed path** when reconstruction fidelity matters more and the data is correlated across dimensions.
-- Use **`k=None`** when you do not know the cluster count in advance and want `clostera` to pick the number of clusters (`K`) from a candidate set in Rust.
+- Choose **`metric`** explicitly: `"euclidean"` / `"l2"` or `"cosine"` / `"cosine-similarity"`.
+- Use **`algorithm="auto"`** to let Clostera pick from the exposed algorithm registry.
+- Use **`clostera.available_metrics()`** to inspect supported metric spellings.
+- Use **`clostera.available_algorithms()`** to inspect every concrete algorithm name before pinning one.
+- Choose **`K` explicitly**; auto-K is disabled until it has enough benchmark coverage.
 - Use **parquet** or **`numpy.memmap`** inputs together with `max_ram_bytes` when the original float vectors are too large to hold comfortably in RAM.
 - Use **precomputed PQ codes** if you want to cluster repeatedly with the same encoding but different downstream settings.
 """

@@ -1,0 +1,45 @@
+{
+  "name": "gist-unlocked-exact-20260427",
+  "created_utc": "2026-04-27T00:00:00Z",
+  "launch_note": "Prepared only. Launch after grand-pareto-resweep-20260426-postfaiss completes, before synthetic billion-scale sweep.",
+  "repo": "/data/jack.dabrowski/clostera/repo",
+  "output_json": "/data/jack.dabrowski/clostera/results/gist-unlocked-exact-20260427.json",
+  "hardware_json": "/data/jack.dabrowski/clostera/results/gist-unlocked-exact-20260427.hardware.json",
+  "log_path": "/data/jack.dabrowski/clostera/logs/gist-unlocked-exact-20260427.log",
+  "status_path": "/data/jack.dabrowski/clostera/logs/gist-unlocked-exact-20260427.status",
+  "scratch_dir": "/data/jack.dabrowski/clostera/tmp/gist-unlocked-exact-20260427",
+  "dataset": "/data/jack.dabrowski/clostera/datasets/ann/gist-960-euclidean.hdf5",
+  "metrics": [
+    "sqeuclidean",
+    "cosine"
+  ],
+  "k_grid": [
+    128,
+    256,
+    512
+  ],
+  "threads": 64,
+  "affinity": "0-63",
+  "run_timeout_seconds": 600,
+  "max_ann_exact_k": 512,
+  "max_large_exact_k": 512,
+  "variants": [
+    "clostera-dense-exact",
+    "clostera-dense-exact-random",
+    "clostera-dense-exact-faisslike",
+    "clostera-dense-exact-sharded",
+    "clostera-dense-exact-row",
+    "clostera-dense-exact-blas",
+    "clostera-dense-exact-nredo",
+    "clostera-dense-exact-bound",
+    "quality+hybrid-exact",
+    "quality+hybrid-exact+flash",
+    "quality+hybrid-exact+pdx",
+    "quality+hybrid-exact+pdx-prune"
+  ],
+  "faiss_methods": [
+    "faiss-kmeans"
+  ],
+  "expected_rows": 78,
+  "launch_script": "benchmarks/schedules/gist-unlocked-exact-20260427.sh"
+}

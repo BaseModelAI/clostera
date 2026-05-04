@@ -22,6 +22,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-json", type=Path, required=True)
     parser.add_argument("--variant", choices=["fastest", "quality", "both"], default="both")
     parser.add_argument("--k", type=int, default=64)
+    parser.add_argument(
+        "--metric",
+        choices=["l2", "euclidean", "cosine", "cosine-similarity"],
+        required=True,
+    )
     parser.add_argument("--iterations", type=int, default=6)
     parser.add_argument("--num-subquantizers", type=int, default=16)
     parser.add_argument("--codebook-size", type=int, default=256)
@@ -37,11 +42,20 @@ def apply_thread_settings(threads: int) -> None:
     if threads <= 0:
         return
     text = str(threads)
-    os.environ["OPENBLAS_NUM_THREADS"] = text
-    os.environ["OMP_NUM_THREADS"] = text
-    os.environ["MKL_NUM_THREADS"] = text
-    os.environ["BLIS_NUM_THREADS"] = text
-    os.environ["RAYON_NUM_THREADS"] = text
+    for key in (
+        "OPENBLAS_NUM_THREADS",
+        "GOTO_NUM_THREADS",
+        "OMP_NUM_THREADS",
+        "OMP_THREAD_LIMIT",
+        "MKL_NUM_THREADS",
+        "BLIS_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "RAYON_NUM_THREADS",
+    ):
+        os.environ[key] = text
+    os.environ["OMP_DYNAMIC"] = "FALSE"
+    os.environ["MKL_DYNAMIC"] = "FALSE"
 
 
 def purity_score(truth: np.ndarray, predicted: np.ndarray) -> float:
@@ -52,14 +66,15 @@ def purity_score(truth: np.ndarray, predicted: np.ndarray) -> float:
 def run_variant(
     *,
     name: str,
-    fastest: bool,
+    algorithm: str,
     vectors: np.ndarray,
     truth: np.ndarray | None,
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     clusterer = clostera.Clusterer(
         k=args.k,
-        fastest=fastest,
+        metric=args.metric,
+        algorithm=algorithm,
         num_subquantizers=args.num_subquantizers,
         codebook_size=args.codebook_size,
         iterations=args.iterations,
@@ -76,9 +91,10 @@ def run_variant(
     sample_labels = np.asarray(labels[sample_indices], dtype=np.int32)
     result: dict[str, Any] = {
         "variant": name,
-        "fastest": fastest,
+        "algorithm": algorithm,
         "rows": int(len(vectors)),
         "dim": int(vectors.shape[1]),
+        "metric": args.metric,
         "k": int(clusterer.k_ if hasattr(clusterer, "k_") else args.k),
         "fit_seconds": fit_seconds,
         "peak_rss_bytes": peak_rss,
@@ -108,21 +124,22 @@ def main() -> None:
     os.environ.setdefault("TMPDIR", str(scratch_dir))
 
     vectors, truth, metadata = open_synthetic_vectors(args.dataset_dir)
-    variants: list[tuple[str, bool]] = []
+    variants: list[tuple[str, str]] = []
     if args.variant in {"fastest", "both"}:
-        variants.append(("clostera-fastest", True))
+        variants.append(("clostera-fastest", "clostera-fastest"))
     if args.variant in {"quality", "both"}:
-        variants.append(("clostera-quality", False))
+        variants.append(("clostera-auto", "auto"))
 
     results = [
-        run_variant(name=name, fastest=fastest, vectors=vectors, truth=truth, args=args)
-        for name, fastest in variants
+        run_variant(name=name, algorithm=algorithm, vectors=vectors, truth=truth, args=args)
+        for name, algorithm in variants
     ]
 
     payload = {
         "dataset_dir": str(args.dataset_dir),
         "metadata": metadata,
         "threads": args.threads,
+        "metric": args.metric,
         "results": results,
     }
     args.output_json.parent.mkdir(parents=True, exist_ok=True)

@@ -28,10 +28,19 @@ def apply_thread_settings(threads: int) -> None:
     if threads <= 0:
         return
     text = str(threads)
-    os.environ["OPENBLAS_NUM_THREADS"] = text
-    os.environ["OMP_NUM_THREADS"] = text
-    os.environ["MKL_NUM_THREADS"] = text
-    os.environ["BLIS_NUM_THREADS"] = text
+    for key in (
+        "OPENBLAS_NUM_THREADS",
+        "GOTO_NUM_THREADS",
+        "OMP_NUM_THREADS",
+        "OMP_THREAD_LIMIT",
+        "MKL_NUM_THREADS",
+        "BLIS_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    ):
+        os.environ[key] = text
+    os.environ["OMP_DYNAMIC"] = "FALSE"
+    os.environ["MKL_DYNAMIC"] = "FALSE"
     faiss.omp_set_num_threads(threads)
 
 

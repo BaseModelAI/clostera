@@ -31,7 +31,6 @@ from benchmark_grand_clustering_sweep import (
     LoadedDataset,
     ann_k_grid,
     assign_with_centroids,
-    build_faiss_kmeans_runner,
     cleanup_memmap_array,
     clostera_variant_environment,
     cluster_size_stats,
@@ -68,8 +67,37 @@ class BenchmarkChildError(RuntimeError):
     pass
 
 
-def _timeout_worker(result_queue: Any, fn: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+def _parse_cpu_affinity(value: str | None) -> tuple[int, ...]:
+    if not value:
+        return ()
+    cpus: set[int] = set()
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo, hi = part.split("-", 1)
+            cpus.update(range(int(lo), int(hi) + 1))
+        else:
+            cpus.add(int(part))
+    return tuple(sorted(cpus))
+
+
+def _set_cpu_affinity(cpu_affinity: tuple[int, ...] | None) -> None:
+    if not cpu_affinity or not hasattr(os, "sched_setaffinity"):
+        return
+    os.sched_setaffinity(0, set(int(cpu) for cpu in cpu_affinity))
+
+
+def _timeout_worker(
+    result_queue: Any,
+    fn: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    cpu_affinity: tuple[int, ...] | None,
+) -> None:
     try:
+        _set_cpu_affinity(cpu_affinity)
         result_queue.put(("ok", fn(*args, **kwargs)))
     except BaseException as exc:  # noqa: BLE001 - serialize worker failures into the benchmark JSON.
         result_queue.put(
@@ -82,14 +110,27 @@ def _timeout_worker(result_queue: Any, fn: Any, args: tuple[Any, ...], kwargs: d
         )
 
 
-def run_with_timeout(fn: Any, *args: Any, timeout_seconds: float, start_method: str = "fork", **kwargs: Any) -> Any:
+def run_with_timeout(
+    fn: Any,
+    *args: Any,
+    timeout_seconds: float,
+    start_method: str = "spawn",
+    cpu_affinity: tuple[int, ...] | None = None,
+    **kwargs: Any,
+) -> Any:
     timeout_seconds = float(timeout_seconds)
     if timeout_seconds <= 0:
+        _set_cpu_affinity(cpu_affinity)
         return fn(*args, **kwargs)
 
     context = mp.get_context(start_method)
     result_queue = context.Queue(maxsize=1)
-    process = context.Process(target=_timeout_worker, args=(result_queue, fn, args, kwargs))
+    process = context.Process(target=_timeout_worker, args=(result_queue, fn, args, kwargs, cpu_affinity))
+    if cpu_affinity and hasattr(os, "sched_getaffinity"):
+        # Keep the benchmark parent on the requested mask too.  Restoring a
+        # previously narrowed main-thread mask made cached codec fit/encode run
+        # effectively single-core even while row workers were repaired.
+        _set_cpu_affinity(cpu_affinity)
     process.start()
     process.join(timeout_seconds)
     if process.is_alive():
@@ -146,12 +187,19 @@ def run_payload_or_failure(
     failure_k: int | None = None,
     failure_variant: str | None = None,
     pass_metric_to_fn: bool = True,
+    start_method: str = "spawn",
     **kwargs: Any,
 ) -> dict[str, Any]:
     try:
         if pass_metric_to_fn:
             kwargs.setdefault("metric", metric)
-        payload = run_with_timeout(fn, timeout_seconds=int(args.run_timeout_seconds), **kwargs)
+        payload = run_with_timeout(
+            fn,
+            timeout_seconds=int(args.run_timeout_seconds),
+            start_method=start_method,
+            cpu_affinity=tuple(getattr(args, "cpu_affinity", ())),
+            **kwargs,
+        )
         return summarize_one(payload)
     except BenchmarkTimeoutError as exc:
         return failure_payload(
@@ -340,6 +388,7 @@ def run_cached_payload_or_failure(
             fn,
             timeout_seconds=remaining_seconds,
             start_method="spawn",
+            cpu_affinity=tuple(getattr(args, "cpu_affinity", ())),
             cache=serializable_cache_view(cache),
             **kwargs,
         )
@@ -531,7 +580,9 @@ def fit_clostera_codec_group(
     seed: int,
     batch_rows: int,
     scratch_dir: Path,
+    cpu_affinity: tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
+    _set_cpu_affinity(cpu_affinity)
     metric, resolved_m, resolved_codebook, resolved_opq, training_sample = codec_key
     with clostera_variant_environment(representative_config):
         encoder = clostera.PQEncoder(
@@ -543,8 +594,10 @@ def fit_clostera_codec_group(
             metric=str(metric),
             training_sample=str(training_sample),
         )
+        _set_cpu_affinity(cpu_affinity)
         _encoder, pq_fit_seconds, fit_peak = timed_call(encoder.fit, train)
         codes_path = temp_codes_path(scratch_dir, f"clostera-cache-m{resolved_m}-ks{resolved_codebook}-opq{resolved_opq}-{metric}-")
+        _set_cpu_affinity(cpu_affinity)
         codes, encode_seconds, encode_peak = timed_call(
             encoder.transform,
             vectors,
@@ -731,6 +784,62 @@ def clostera_dense_payload(
     return payload
 
 
+def faiss_kmeans_payload(
+    *,
+    metric: str,
+    vectors: np.ndarray,
+    truth: np.ndarray | None,
+    sample_rows: np.ndarray,
+    k: int,
+    cluster_iterations: int,
+    seed: int,
+    batch_rows: int,
+    threads: int,
+) -> dict[str, Any]:
+    faiss = faiss_module(threads)
+
+    def cluster_all() -> tuple[np.ndarray, np.ndarray]:
+        clustering = faiss_clustering(
+            faiss,
+            vectors.shape[1],
+            int(k),
+            metric=metric,
+            iterations=cluster_iterations,
+            seed=seed,
+        )
+        assign_index = faiss_flat_index(faiss, vectors.shape[1], metric)
+        clustering.train(np.ascontiguousarray(vectors, dtype=np.float32), assign_index)
+        centroids = faiss.vector_to_array(clustering.centroids).reshape(int(k), vectors.shape[1])
+        labels = assign_with_centroids(
+            faiss=faiss,
+            vectors=vectors,
+            centroids=centroids,
+            metric=metric,
+            batch_rows=batch_rows,
+        )
+        return np.ascontiguousarray(centroids, dtype=np.float32), labels
+
+    (centroids, labels), cluster_seconds, peak_rss_bytes = timed_call(cluster_all)
+    labels = np.asarray(labels, dtype=np.int64)
+    sample_vectors = np.ascontiguousarray(vectors[sample_rows], dtype=np.float32)
+    sample_labels = np.asarray(labels[sample_rows], dtype=np.int64)
+    payload: dict[str, Any] = {
+        "method": "faiss-kmeans",
+        "metric": metric,
+        "k": int(k),
+        "pq_fit_seconds": 0.0,
+        "encode_seconds": 0.0,
+        "cluster_seconds": float(cluster_seconds),
+        "end_to_end_seconds": float(cluster_seconds),
+        "peak_rss_bytes": int(peak_rss_bytes),
+        "faiss_compile_options": faiss.get_compile_options(),
+    }
+    payload.update(assignment_metrics(metric=metric, vectors=sample_vectors, centers=centroids, labels=sample_labels))
+    payload.update(cluster_size_stats(labels, int(k)))
+    payload.update(maybe_label_metrics(truth, sample_rows, labels))
+    return payload
+
+
 def clostera_codec_group_payloads(
     *,
     codec_key: tuple[Any, ...],
@@ -745,6 +854,7 @@ def clostera_codec_group_payloads(
     seed: int,
     batch_rows: int,
     scratch_dir: Path,
+    cpu_affinity: tuple[int, ...] | None = None,
 ) -> dict[str, dict[str, Any]]:
     metric = str(codec_key[0])
     cache = fit_clostera_codec_group(
@@ -756,6 +866,7 @@ def clostera_codec_group_payloads(
         seed=seed,
         batch_rows=batch_rows,
         scratch_dir=scratch_dir,
+        cpu_affinity=cpu_affinity,
     )
     try:
         payloads: dict[str, dict[str, Any]] = {}
@@ -827,7 +938,9 @@ def fit_faiss_codec_group(
     batch_rows: int,
     threads: int,
     scratch_dir: Path,
+    cpu_affinity: tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
+    _set_cpu_affinity(cpu_affinity)
     scratch_dir.mkdir(parents=True, exist_ok=True)
     faiss = faiss_module(threads)
     codec = build_faiss_codec(
@@ -839,6 +952,7 @@ def fit_faiss_codec_group(
         pq_iterations=int(pq_iterations),
         opq_iterations=int(opq_iterations),
     )
+    _set_cpu_affinity(cpu_affinity)
     _codec, pq_fit_seconds, fit_peak = timed_call(codec.train, train)
     codec_handle = tempfile.NamedTemporaryFile(prefix=f"{method}-{metric}-codec-", suffix=".faiss", dir=scratch_dir, delete=False)
     codec_handle.close()
@@ -848,6 +962,7 @@ def fit_faiss_codec_group(
     code_size = int(codec.sa_code_size())
 
     def encode_chunks() -> np.ndarray:
+        _set_cpu_affinity(cpu_affinity)
         codes = np.memmap(codes_path, mode="w+", dtype=np.uint8, shape=(len(vectors), code_size))
         for start in range(0, len(vectors), batch_rows):
             end = min(start + batch_rows, len(vectors))
@@ -855,6 +970,7 @@ def fit_faiss_codec_group(
         codes.flush()
         return codes
 
+    _set_cpu_affinity(cpu_affinity)
     codes, encode_seconds, encode_peak = timed_call(encode_chunks)
     return {
         "faiss": faiss,
@@ -918,7 +1034,7 @@ def faiss_pq_payload_from_cache(
         "method": method,
         "metric": metric,
         "k": int(k),
-        "num_subquantizers": int(cache["codes"].shape[1] * 2 if method.endswith("pq4") else cache["codes"].shape[1]),
+        "num_subquantizers": int(codes.shape[1] * 2 if method.endswith("pq4") else codes.shape[1]),
         "codebook_size": 16 if method.endswith("pq4") else 256,
         "pq_bits": 4 if method.endswith("pq4") else 8,
         "opq": bool(method.startswith("faiss-opq")),
@@ -956,6 +1072,7 @@ def faiss_codec_group_payloads(
     batch_rows: int,
     threads: int,
     scratch_dir: Path,
+    cpu_affinity: tuple[int, ...] | None = None,
 ) -> dict[str, dict[str, Any]]:
     cache = fit_faiss_codec_group(
         method=method,
@@ -969,6 +1086,7 @@ def faiss_codec_group_payloads(
         batch_rows=batch_rows,
         threads=threads,
         scratch_dir=scratch_dir,
+        cpu_affinity=cpu_affinity,
     )
     try:
         payloads: dict[str, dict[str, Any]] = {}
@@ -1139,6 +1257,7 @@ def run_metric_cached(
                 seed=args.seed,
                 batch_rows=args.batch_rows,
                 scratch_dir=scratch_dir,
+                cpu_affinity=tuple(getattr(args, "cpu_affinity", ())),
             )
         except Exception as exc:  # noqa: BLE001 - record benchmark failures and continue.
             log_event(dataset=dataset.name, metric=metric, codec_group="clostera", key=list(codec_key), stage="fit-encode-failed", error=str(exc))
@@ -1212,8 +1331,12 @@ def run_metric_cached(
             write_checkpoint(args.output_json, results)
             continue
         log_event(dataset=dataset.name, metric=metric, method="faiss-kmeans", k=int(current_k), stage="start")
-        runner = build_faiss_kmeans_runner(
+        metric_entry["faiss"][row_key] = run_payload_or_failure(
+            faiss_kmeans_payload,
+            args=args,
+            display_name="faiss-kmeans",
             metric=metric,
+            failure_k=int(current_k),
             vectors=vectors,
             truth=dataset.labels,
             sample_rows=sample_rows,
@@ -1222,14 +1345,6 @@ def run_metric_cached(
             seed=args.seed,
             batch_rows=args.batch_rows,
             threads=args.threads,
-        )
-        metric_entry["faiss"][row_key] = run_payload_or_failure(
-            runner,
-            args=args,
-            display_name="faiss-kmeans",
-            metric=metric,
-            failure_k=int(current_k),
-            pass_metric_to_fn=False,
         )
         log_event(dataset=dataset.name, metric=metric, method="faiss-kmeans", k=int(current_k), stage="done")
         write_checkpoint(args.output_json, results)
@@ -1268,6 +1383,7 @@ def run_metric_cached(
                 batch_rows=args.batch_rows,
                 threads=args.threads,
                 scratch_dir=scratch_dir,
+                cpu_affinity=tuple(getattr(args, "cpu_affinity", ())),
             )
         except Exception as exc:  # noqa: BLE001 - record benchmark failures and continue.
             log_event(dataset=dataset.name, metric=metric, codec_group="faiss", key=list(codec_key), stage="fit-encode-failed", error=str(exc))
@@ -1334,13 +1450,18 @@ def run_metric_cached(
 
 def main() -> None:
     args = parse_args()
+    args.cpu_affinity = _parse_cpu_affinity(os.environ.get("CLOSTERA_CPU_AFFINITY"))
+    if not args.cpu_affinity and hasattr(os, "sched_getaffinity"):
+        args.cpu_affinity = tuple(sorted(os.sched_getaffinity(0)))
     os.environ["CLOSTERA_SIMD"] = args.simd_mode
     threads = set_thread_environment(args.threads)
+    _set_cpu_affinity(args.cpu_affinity)
     variants = split_csv(args.variants)
     faiss_methods = split_csv(args.faiss_methods)
     auto_codecs = split_csv(args.auto_codecs)
     metrics = split_csv(args.metrics)
     results = load_or_initialize_results(args, threads=threads)
+    results["cpu_affinity_requested"] = list(args.cpu_affinity)
     write_checkpoint(args.output_json, results)
 
     dataset_paths: list[tuple[str, Path]] = [("labeled", path) for path in args.labeled_dataset_dir]

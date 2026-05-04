@@ -11,12 +11,12 @@ This phase benchmarks only Clostera variants on `szymon3`; FAISS and sklearn are
 - Add a Rust dense-centroid clustering path: dataset remains PQ encoded, centroids are kept as `f32`, assignment uses ADC lookup tables, and centroid updates use decoded or raw vector sums instead of PQ-code voting.
 - Add a Rust dense exact KMeans backend for small-`K`, moderate-`N` raw-vector workloads. L2 assignment uses `||x||^2 + ||c||^2 - 2 x.c`, cosine uses normalized vectors plus max dot product, and center updates use thread-local reductions to avoid false sharing.
 - Add a Rust hybrid refinement path for the high-level quality mode: compressed lookup produces top-L centroid candidates, exact dense distance rescoring chooses the winner, and dense centroids are updated from raw vectors.
-- Keep `fastest=True` as the optimized compressed-only path; make the default quality path adaptive after benchmarks prove it: dense exact for small `K`, hybrid top-L for larger `K`.
-- Add implementation knobs initially as advanced and experimental: `quality_mode`, `refine_exact_top_l`, `init`, `nredo`, `early_stopping`, and `metric`.
+- Replace high-level `fastest=True` and `quality_mode` knobs with `algorithm="auto"` or a concrete algorithm name, always with explicit `K` and metric.
+- Keep lower-level implementation knobs available on specialized classes, but keep the main API centered on `algorithm`, `K`, and `metric`.
 - Preserve the lower-level `PQEncoder` / `PQKMeans` codes-only workflow, while exposing `dense_centers_` and `encoded_centers_` for dense and hybrid modes.
 - Add AVX-512 runtime dispatch on x86 for lookup scan, argmin, scaled add, and distance kernels behind `CLOSTERA_SIMD=auto|scalar|avx2|avx512`; default to `auto` only when microbenchmarks show a win.
 - Add safe performance wins before risky FastScan work: parallel PQ subspace assignment, no full-sort empty reseeding, parallel symmetric codeword-distance build, bucketed/parallel center updates, conservative early stopping, K-tiled lookup/top-L assignment, reused hot-path buffers, and chunked parallel writes.
-- Treat PQ4/FastScan, AVQ/cosine, SOAR, Extended-RaBitQ, TurboQuant, and PDX/FlashAssign as active frontier lanes. The default API should still stay automatic: users provide vectors, optionally objective and `K`, and Clostera selects the fastest quality-preserving path that benchmarks prove.
+- Treat PQ4/FastScan, AVQ/cosine, SOAR, Extended-RaBitQ, TurboQuant, and PDX/FlashAssign as active frontier lanes. The default API should still stay automatic: users provide vectors, `K`, and metric, and Clostera selects the fastest quality-preserving path that benchmarks prove.
 
 ## April 2026 Research Supplement Delta
 
@@ -50,7 +50,7 @@ The supplemental review changes the roadmap order:
 
 ## Benchmarkable Chunks Added After The 5-Dataset Sweep Launch
 
-- **Dense exact lane:** default `Clusterer(k=..., quality_mode="auto")` now chooses Rust dense KMeans for in-memory raw arrays when `N`, `K`, and `D` imply a manageable exact Lloyd cost. This lane is intentionally disabled for path-like data, explicit compressed modes, `fastest=True`, and unknown `K` until dense auto-K selection is benchmarked.
+- **Auto algorithm lane:** default `Clusterer(k=..., metric=..., algorithm="auto")` now chooses the concrete backend from `{N, D, K, metric}`. `K` and metric are required; auto-K is disabled until it is benchmarked as thoroughly as the algorithm selector.
 - **FlashAssign exact lane:** `CLOSTERA_FLASH_EXACT=1` enables tiled fused L2 assignment for full exact hybrid refinement (`quality+hybrid-exact+flash`).
 - **PDX pruning lane:** `CLOSTERA_PDX_EXACT=1` uses the 64-row vertical raw-vector layout; adding `CLOSTERA_PDX_PRUNE=1` enables exact early-abandon dimension pruning (`quality+hybrid-exact+pdx-prune`).
 - **Lightweight coreset lane:** `training_sample="lightweight_coreset"` uses Bachem-style sensitivity sampling with Rust weighted PQ codebook updates (`quality+adc+coreset` in the benchmark harness for in-memory arrays).
@@ -93,7 +93,7 @@ if N <= 2 * train_rows: use all rows
 ## Test Plan
 
 - Rust correctness tests: scalar vs optimized ADC equality, hybrid `top_l=K` equals brute-force dense assignment for fixed centroids, hybrid `top_l=1` matches ADC top-1, dense centroid update matches scalar reference, and AVX2/AVX512/scalar kernels match within tolerance.
-- Python tests: `Clusterer` default quality mode, `fastest=True` unchanged, new advanced knobs serialize/pickle correctly, memmap/parquet paths still work, auto-K still works with the selected clusterer.
+- Python tests: `Clusterer` auto algorithm mode, explicit algorithm names, missing-`K` rejection, pickle round trips, memmap/parquet paths, and lower-level encoder/clusterer workflows.
 - Regression tests: existing synthetic tests continue passing, current codes-only `PQKMeans` behavior remains available, deterministic seeds produce stable labels/objectives for the same thread budget.
 - Performance gates: each stage must run local smoke tests, then a remote Clostera-only benchmark on the three completed hardening datasets before the next stage starts.
 

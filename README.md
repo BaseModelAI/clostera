@@ -8,7 +8,7 @@
 
 `clostera` is a from-scratch Rust rebuild of <a href="https://github.com/DwangoMediaVillage/pqkmeans">the original `pqkmeans` repository</a>, aimed at the workloads that made that project exciting in the first place: extremely large vector collections, high dimensionality, single-machine practicality, and performance that is measured rather than hoped for.
 
-This is not a thin wrapper around old code. It is a modern rewrite with a new Rust core, a NumPy-first Python layer, parquet and out-of-core workflows, deterministic benchmarks, automatic number-of-clusters (`K`) selection, Apple Silicon support, and wheels that install like a normal Python package.
+This is not a thin wrapper around old code. It is a modern rewrite with a new Rust core, a NumPy-first Python layer, parquet and out-of-core workflows, deterministic benchmarks, automatic algorithm selection for a supplied `K`, Apple Silicon support, and wheels that install like a normal Python package.
 
 <p align="center">
   <code>Rust core</code> • <code>Rayon</code> • <code>OpenBLAS/LAPACK</code> • <code>AVX2/SSE</code> • <code>Apple Silicon NEON</code> • <code>NumPy + parquet</code> • <code>manylinux + macOS wheels</code>
@@ -59,27 +59,34 @@ import numpy as np
 import clostera
 
 vectors = np.load("vectors.npy").astype(np.float32)
-clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=256, metric="euclidean")  # K = number of clusters
 labels = clusterer.fit_transform(vectors)
 
-print(clusterer.selected_k_)  # selected K = selected number of clusters
+print(clusterer.algorithm_)  # selected concrete algorithm
 ```
 
-That is the default story: one object, raw vectors in, labels out, OPQ-enabled quality path by default, and automatic number-of-clusters (`K`) selection when you do not know the answer up front.
+That is the default story: one object, raw vectors in, labels out. You supply `K` and `metric`, and `algorithm="auto"` chooses the concrete backend from `{N, D, K, metric}`.
 
-### The fastest path
+### Pick any exposed algorithm
 
 ```python
-clusterer = clostera.Clusterer(k=256, fastest=True)  # K = number of clusters
+print(clostera.available_metrics())
+print(clostera.available_algorithms())
+
+clusterer = clostera.Clusterer(
+    k=256,
+    metric="euclidean",
+    algorithm="clostera-dense-exact-row",
+)
 labels = clusterer.fit_transform(vectors)
 ```
 
-`fastest=True` turns off OPQ and uses the plain PQ path. That is the right choice when end-to-end throughput matters more than reconstruction quality. The main speed win is in encoder training and encoding; the final compressed assignment stage itself is already fast in both modes.
+The contract is explicit: provide the dataset, `K`, and metric, then either keep `algorithm="auto"` or choose one of the algorithms returned by `clostera.available_algorithms()`.
 
 ### Out-of-core from parquet
 
 ```python
-clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=256, metric="cosine-similarity")
 labels = clusterer.fit_transform("vectors.parquet")
 ```
 
@@ -140,30 +147,20 @@ This is the practical difference between a paper result and a pipeline you can a
   <img src="docs/assets/large_scale_evaluation_table.png" alt="Large-scale evaluation summary table" width="100%">
 </p>
 
-## 🧠 The Oracle of K: Automatic number of clusters without guesswork
+## 🧠 Explicit K and metric, automatic algorithm
 
-Choosing `K` (the number of clusters) used to mean elbow plots, trial-and-error, and pretending you were more certain than you really were.
-
-`clostera` lets you pass `k=None` to `Clusterer`, `PQKMeans`, or `OPQMeans` when you do not know the number of clusters in advance. The candidate analysis runs in Rust, reuses the already-trained encoder and the already-encoded PQ code matrix, and does **not** regenerate the expensive intermediate artifacts for each candidate number of clusters (`K`).
-
-On the committed deterministic benchmark sweep, the default `centroid_silhouette` selector recovered the exact true cluster count in `20/20` cases.
-
-- `centroid_silhouette`: `20/20` exact matches, `0.00` mean absolute error
-- `davies_bouldin`: `18/20` exact matches, `0.90` mean absolute error
-- `elbow`: `18/20` exact matches, `1.60` mean absolute error
-- `bic`: `3/20` exact matches, `50.40` mean absolute error
-
-<p align="center">
-  <img src="docs/assets/benchmark_auto_k_methods.png" alt="Automatic number-of-clusters (K) selection benchmark figure" width="78%">
-</p>
+`K` is currently explicit. Auto-K selection is disabled until it has the same
+real-world and synthetic benchmark coverage as the algorithm selector. The
+production path is therefore simple: pass vectors, pass `K`, pass the metric,
+and let `algorithm="auto"` choose the concrete backend.
 
 ## 💎 The Obsidian Core: Engineered for modern silicon
 
 `clostera` is built for people who care about practical speed, reproducibility, and a sane deployment story.
 
 - `Clusterer` is the simple default API for normal use.
-- `fastest=True` gives you the maximum-throughput plain-PQ path.
-- The default path keeps OPQ on and favors quality.
+- `algorithm="auto"` chooses the concrete backend from `{N, D, K, metric}`.
+- Concrete algorithms can be selected by name when you need a specific path.
 - The advanced split into `PQEncoder` / `PQKMeans` and `OPQEncoder` / `OPQMeans` is still there when you need it.
 - The hot paths use full-core Rust + Rayon, BLAS/LAPACK-backed dense math, x86 SIMD, and Apple Silicon NEON kernels.
 - Wheels are built for `manylinux_2_28` `x86_64` and `aarch64`, plus macOS `x86_64` and `arm64`.
@@ -182,8 +179,8 @@ The original project matters because it proved the idea. `clostera` exists becau
 | Core implementation | Older Python/C++ reference stack | Rust core with `PyO3` bindings and `maturin` packaging |
 | PQ codebook initialization | Basic point-picked initialization | Deterministic PCA-quantile seeding with deterministic fallback |
 | Cluster initialization | Random center picking in PQ code space | Deterministic farthest-first seeding in PQ code space |
-| Quality modes | Plain PQ | Default OPQ-backed quality path plus an explicit fastest plain-PQ mode |
-| Choosing `K` (number of clusters) | User supplies `K` | User supplies `K` or lets Rust-side auto-selection choose it with `k=None` |
+| Quality modes | Plain PQ | `algorithm="auto"` or an explicit algorithm name |
+| Choosing `K` (number of clusters) | User supplies `K` | User supplies `K` |
 | CPU path | OpenMP-era reference implementation | Rayon-parallel hot paths, BLAS/LAPACK-backed math, x86 SIMD, Apple Silicon NEON |
 | Python workflows | NumPy-centric | NumPy arrays, parquet streaming, memmapped code output, RAM-bounded out-of-core workflows, deterministic synthetic datasets |
 | Packaging | Source build expectations | `manylinux_2_28` `x86_64` and `aarch64`, macOS `x86_64` and `arm64`, CPython `3.10` through `3.13` |
@@ -360,30 +357,43 @@ import clostera
 rng = np.random.default_rng(7)
 vectors = rng.normal(size=(100_000, 128)).astype(np.float32)
 
-clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(
+    k=known_k,  # known_k = desired number of clusters
+    metric="euclidean",
+)
 labels = clusterer.fit_transform(vectors)
 
-print(clusterer.selected_k_)  # selected K = selected number of clusters
+print(clusterer.algorithm_)  # concrete algorithm selected by auto
 ```
 
 ### Known number-of-clusters (`K`) workflow
 
 ```python
-clusterer = clostera.Clusterer(k=known_k)  # known_k = desired number of clusters
+clusterer = clostera.Clusterer(
+    k=known_k,  # known_k = desired number of clusters
+    metric="euclidean",
+)
 labels = clusterer.fit_transform(vectors)
 ```
 
-### Fastest throughput workflow with a known number of clusters (`K`)
+### Specific algorithm workflow
 
 ```python
-clusterer = clostera.Clusterer(k=known_k, fastest=True)  # known_k = desired number of clusters
+clusterer = clostera.Clusterer(
+    k=known_k,
+    metric="euclidean",
+    algorithm="clostera-dense-exact-row",
+)
 labels = clusterer.fit_transform(vectors)
 ```
 
 ### Predict on new vectors
 
 ```python
-clusterer = clostera.Clusterer(k=known_k)  # known_k = desired number of clusters
+clusterer = clostera.Clusterer(
+    k=known_k,  # known_k = desired number of clusters
+    metric="euclidean",
+)
 clusterer.fit(vectors)
 labels = clusterer.transform(vectors[:1024])
 ```
@@ -391,7 +401,7 @@ labels = clusterer.transform(vectors[:1024])
 ### Parquet workflow
 
 ```python
-clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=known_k, metric="cosine")
 labels = clusterer.fit_transform("vectors.parquet")
 ```
 
@@ -400,7 +410,7 @@ labels = clusterer.fit_transform("vectors.parquet")
 When the original float vectors do not fit in RAM, pass a parquet path or a `numpy.memmap`-backed matrix and set `max_ram_bytes`.
 
 ```python
-clusterer = clostera.Clusterer(k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.Clusterer(k=known_k, metric="euclidean")
 labels = clusterer.fit_transform(
     "vectors.parquet",
     max_ram_bytes=8 << 30,
@@ -418,7 +428,7 @@ Most users should start with `Clusterer`. The lower-level building blocks are st
 - switch explicitly between plain PQ and OPQ
 - tune encoder-specific and clusterer-specific parameters independently
 
-Use `Clusterer(fastest=True)` when you want the fastest high-level path. Use plain `PQEncoder` and `PQKMeans` when you need that same plain-PQ behavior with explicit control. Use `OPQEncoder` and `OPQMeans` when reconstruction fidelity matters more and the data has strong cross-subspace correlation.
+Use `Clusterer(k=..., metric=..., algorithm="auto")` for the benchmark-derived selector, or pass any concrete algorithm returned by `clostera.available_algorithms()`. Use plain `PQEncoder` and `PQKMeans` when you need to split encoding and clustering explicitly. Use `OPQEncoder` and `OPQMeans` when you need the lower-level OPQ workflow directly.
 
 If you omit `num_subquantizers`, `clostera` infers a sensible default from the input dimensionality. For typical embeddings that lands near `sqrt(D)` code bytes while keeping each subvector wide enough to stay stable.
 
@@ -429,7 +439,7 @@ codes = encoder.transform(
     vectors,
 )
 
-clusterer = clostera.PQKMeans(encoder=encoder, k=None)  # choose the number of clusters (K) automatically
+clusterer = clostera.PQKMeans(encoder=encoder, k=known_k)
 labels = clusterer.fit_transform(codes)
 ```
 
@@ -444,7 +454,7 @@ The committed notebook embeds its static figures directly, so the visuals render
 It covers:
 
 - the high-level `Clusterer` workflow
-- automatic number-of-clusters (`K`) selection with `k=None`
+- automatic algorithm selection with explicit `K` and metric
 - parquet workflows
 - toy clustering visualization
 - plain PQ versus OPQ reconstruction quality
@@ -459,31 +469,55 @@ In the API tables below, `PathLike` means a plain path string or a `pathlib.Path
 
 ### `Clusterer`
 
-`Clusterer` is the default high-level API. It hides the encoder/clusterer split and gives the common workflow a simple `fit`, `transform`, `fit_transform`, `fit_predict`, and `predict` surface. By default it uses the quality-first OPQ path; pass `fastest=True` when you want the maximum-throughput plain-PQ path instead.
+`Clusterer` is the default high-level API. It hides the encoder/clusterer split and gives the common workflow a simple `fit`, `transform`, `fit_transform`, `fit_predict`, and `predict` surface. It requires explicit `k` and `metric`. The default `algorithm="auto"` chooses among dense exact, OPQ ADC, hybrid refinement, PQ4 FastScan, and compressed PQ paths from the static `{N, D, K, metric}` selector.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables automatic number-of-clusters selection. |
-| `fastest` | `bool` | `False` | Turn off OPQ and use the maximum-throughput plain-PQ path. This usually lowers reconstruction quality but can reduce total fit time substantially on large runs. |
+| `k` | `int` | `required` | Number of target clusters. Here `K` means the number of clusters. |
+| `metric` | `str` | `required` | Objective metric. Use `"l2"` or `"euclidean"` for the squared Euclidean/L2 objective, or `"cosine"` / `"cosine-similarity"` for normalized-vector cosine clustering. The canonical `clusterer.metric` property reports `"sqeuclidean"` or `"cosine"`. |
+| `algorithm` | `str` | `"auto"` | Concrete algorithm selector. Use `"auto"` for the benchmark-derived `{N, D, K, metric}` rule, or pass one of the fixed algorithm names returned by `clostera.available_algorithms()`. |
 | `num_subquantizers` | `int \| None` | `None` | Optional PQ subspace count. When omitted, `clostera` infers a deterministic default from the input dimensionality. |
 | `codebook_size` | `int` | `256` | Number of codewords per subspace. |
 | `iterations` | `int` | `20` | Shared iteration budget for the simple high-level API. |
 | `seed` | `int` | `0` | Deterministic seed. |
-| `opq_iterations` | `int` | `3` | OPQ refinement steps used on the default quality-first path. When `fastest=True`, the current code always uses plain PQ and ignores this setting. |
+| `opq_iterations` | `int` | `3` | OPQ refinement steps used by OPQ-backed algorithms. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
-| `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
-| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
-| `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
-| `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
-| `quality_mode` | `str` | `"auto"` | Clustering objective path: `"compressed"`, `"adc"`, `"hybrid"`, or `"auto"`. |
-| `refine_exact_top_l` | `int` | `4` | Number of ADC shortlist candidates rescored exactly in hybrid mode. |
 | `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
 | `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
 | `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
-| `metric` | `str` | `"sqeuclidean"` | Objective metric. Supported values are `"sqeuclidean"` and `"cosine"`; cosine currently uses normalized-vector clustering through the same Rust core. |
+
+Available high-level metrics:
+
+| Metric | Description |
+| --- | --- |
+| `l2` | Squared Euclidean / L2 clustering objective. |
+| `euclidean` | Alias for the squared Euclidean / L2 clustering objective. |
+| `cosine` | Cosine-similarity clustering objective; vectors are normalized before fitting and prediction. |
+| `cosine-similarity` | Alias for the cosine-similarity clustering objective. |
+
+Available high-level algorithms:
+
+| Algorithm | Description |
+| --- | --- |
+| `auto` | Choose the concrete algorithm from `N`, `D`, `K`, and `metric` using Clostera's current benchmark-derived selector. |
+| `clostera-default` | OPQ-backed PQ clustering with automatic ADC/hybrid objective selection inside the lower-level engine. |
+| `clostera-fastest` | Plain PQ compressed-domain clustering without OPQ. |
+| `clostera-dense-exact-row` | Dense exact Lloyd clustering with the fused rowwise assignment kernel and kmeans++ initialization. |
+| `clostera-dense-exact-random` | Dense exact Lloyd clustering with random initialization. |
+| `clostera-dense-exact-nredo` | Dense exact Lloyd clustering with kmeans++ initialization and three deterministic restarts. |
+| `quality+adc` | OPQ-backed dense-centroid ADC clustering. |
+| `quality+adc+nredo` | OPQ-backed dense-centroid ADC clustering with four deterministic restarts. |
+| `quality+adc+coreset` | OPQ-backed dense-centroid ADC clustering with lightweight coreset encoder training. |
+| `quality+hybrid-L2` | OPQ-backed hybrid clustering with an ADC shortlist of 2 centroids followed by exact dense rescoring. |
+| `quality+hybrid-L4` | OPQ-backed hybrid clustering with an ADC shortlist of 4 centroids followed by exact dense rescoring. |
+| `quality+hybrid-L8` | OPQ-backed hybrid clustering with an ADC shortlist of 8 centroids followed by exact dense rescoring. |
+| `quality+hybrid-L16` | OPQ-backed hybrid clustering with an ADC shortlist of 16 centroids followed by exact dense rescoring. |
+| `quality+hybrid-L4+pq4-fastscan-lut-cluster` | PQ4 hybrid clustering with FastScan enabled, cluster-calibrated LUTs, and an exact-refine shortlist of 4 centroids. |
+
+The same registries are exposed programmatically as `clostera.available_metrics()`,
+`clostera.Clusterer.available_metrics()`, `clostera.available_algorithms()`, and
+`clostera.Clusterer.available_algorithms()`.
 
 ### `Clusterer.fit(...)`, `transform(...)`, `fit_transform(...)`, `fit_predict(...)`, `predict(...)`
 
@@ -499,7 +533,7 @@ Advanced access after fitting:
 
 - `encoder_`: the fitted `PQEncoder` or `OPQEncoder`
 - `clusterer_`: the fitted `PQKMeans` or `OPQMeans`
-- `labels_`, `cluster_centers_`, `inertia_history_`, `selected_k_`, `k_selection_`
+- `labels_`, `cluster_centers_`, `inertia_history_`, `selected_k_`, `algorithm_`
 
 ### Advanced low-level API
 
@@ -562,19 +596,11 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `encoder` | `PQEncoder` | `required` | Trained encoder that defines the codebooks. |
-| `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables Rust-side automatic number-of-clusters selection over candidate values in PQ code space. |
+| `k` | `int` | `required` | Number of target clusters. Here `K` means the number of clusters. |
 | `iterations` | `int` | `20` | Number of clustering update rounds. |
 | `seed` | `int` | `0` | Deterministic seed for cluster-center initialization. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
-| `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
-| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
-| `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
-| `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
-| `quality_mode` | `str` | `"compressed"` | Clustering objective path: `"compressed"`, `"adc"`, `"hybrid"`, or `"auto"`. |
-| `refine_exact_top_l` | `int` | `4` | Number of ADC shortlist candidates rescored exactly in hybrid mode. |
 | `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
 | `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
 | `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
@@ -592,18 +618,10 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `encoder_iterations` | `int` | `20` | Encoder training iterations used when `encoder` is omitted. |
 | `seed` | `int` | `0` | Deterministic seed shared by the implicit encoder and the clusterer. |
 | `opq_iterations` | `int` | `3` | OPQ refinement steps used by the implicit encoder. |
-| `k` | `int \| None` | `None` | Number of target clusters. Here `K` means the number of clusters. `None` enables Rust-side automatic number-of-clusters selection over candidate values in PQ code space. |
+| `k` | `int` | `required` | Number of target clusters. Here `K` means the number of clusters. |
 | `iterations` | `int` | `20` | Number of clustering update rounds. |
 | `verbose` | `bool` | `False` | Emit inertia diagnostics during fitting. |
 | `lookup_table_bytes` | `int` | `64 << 20` | Memory budget for code-domain lookup tables. Larger budgets favor faster assignment. |
-| `auto_k_method` | `str` | `"centroid_silhouette"` | Automatic-number-of-clusters (`K`) scoring rule. Supported values are `"centroid_silhouette"`, `"davies_bouldin"`, `"elbow"`, and `"bic"`. |
-| `auto_k_candidates` | `list[int] \| tuple[int, ...] \| np.ndarray \| None` | `None` | Explicit candidate `K` values, meaning candidate cluster counts, to test when `k=None`. If omitted, `clostera` builds a default candidate template automatically, including practical values such as `4`, `6`, `8`, `12`, `16`, `24`, and `32` when the dataset size supports them. |
-| `auto_k_min` | `int` | `2` | Lower bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_max` | `int \| None` | `None` | Upper bound for automatically generated candidate values when `auto_k_candidates` is omitted. |
-| `auto_k_step` | `int \| None` | `None` | Optional arithmetic step for generated candidates. If omitted, `clostera` uses a baked-in candidate template. |
-| `auto_k_sample_rows` | `int` | `16_384` | Number of PQ codes sampled for the Rust-side candidate analysis pass. |
-| `quality_mode` | `str` | `"auto"` | Clustering objective path: `"compressed"`, `"adc"`, `"hybrid"`, or `"auto"`. |
-| `refine_exact_top_l` | `int` | `4` | Number of ADC shortlist candidates rescored exactly in hybrid mode. |
 | `init` | `str` | `"farthest_first"` | Cluster initialization: `"farthest_first"`, `"kmeans++"`, or `"random"`. The older `"pq-kmeans++"` spelling is accepted as an alias for `"kmeans++"`. |
 | `nredo` | `int` | `1` | Number of deterministic restarts; the restart with the best final objective is kept. |
 | `early_stopping` | `bool` | `False` | Stop stable Lloyd loops early after conservative relative-improvement checks. |
@@ -620,11 +638,6 @@ The classes below expose the encoder/clusterer split directly. Reach for them wh
 | `batch_size` | `int` | `65_536` | Parquet streaming batch size. |
 | `codes_output_path` | `PathLike \| None` | `None` | Optional memmap destination when raw parquet input must be encoded first. |
 | `max_ram_bytes` | `int \| None` | `None` | Optional RAM budget for encoding raw vectors into PQ codes before clustering. When set and no `codes_output_path` is supplied, `clostera` creates a temporary memmap automatically. |
-
-When `k=None`, fitting also populates:
-
-- `selected_k_`: the final chosen cluster count (`K`)
-- `k_selection_`: the full Rust-side selection report, including the tested candidate values and per-method scores
 
 ### Advanced runtime knob
 
@@ -702,14 +715,6 @@ python scripts/benchmark_suite.py \
   --omp-threads 24 \
   --rayon-threads 24 \
   --rotation-batch-mib 32 \
-  --force
-```
-
-### Run the automatic number-of-clusters (`K`) selection sweep
-
-```bash
-python scripts/evaluate_auto_k_methods.py \
-  --output-json benchmarks/results/auto-k-methods.json \
   --force
 ```
 
